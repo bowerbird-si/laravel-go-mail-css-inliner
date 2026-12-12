@@ -5,7 +5,7 @@ schema = 1
 [upstream]
 package = "fedeisas/laravel-mail-css-inliner"
 version = "6.0.0"
-commit = "5282b0ea8a44832c7aaa711426b0bf990384ba58"     # the full commit SHA of that release
+commit = "5282b0ea8a44832c7aaa711426b0bf990384ba58"
 license = "MIT"
 url = "https://github.com/fedeisas/laravel-mail-css-inliner"
 
@@ -20,164 +20,289 @@ path = "testdata/conformance"
 level = "partial"
 verified = 2026-12-12
 
-# The ability rows come from the owner: `scripts/kit parity sync` adds them as planned rows. Set each
-# row's status and tests for this port; the ids stay the owner's.
+# ---------------------------------------------------------------------------
+# Core CSS inlining abilities
+# ---------------------------------------------------------------------------
 
 [[ability]]
 id = "inliner.style_tags"
 upstream = "CssInlinerPlugin::processHtmlTextPart (<style> blocks)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:basic-with-media",
+]
 
 [[ability]]
 id = "inliner.multiple_style_blocks"
 upstream = "Multiple <style> blocks in <head> and <body>"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:multiple-blocks",
+  "testdata/conformance/style-tags.json#style:in-body",
+]
 
 [[ability]]
 id = "inliner.configured_css_files"
 upstream = "CssInlinerPlugin::__construct(array $filesToInline)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestCSSFilesMatchPHPFixtures",
+  "testdata/conformance/css-files.json#files:single",
+  "testdata/conformance/css-files.json#files:multiple-order",
+  "testdata/conformance/css-files.json#files:multiple-reversed",
+]
 
 [[ability]]
 id = "inliner.link_stylesheet_single"
 upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (single <link rel=\"stylesheet\">)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/link-tags.json#link:single",
+]
 
 [[ability]]
 id = "inliner.link_stylesheet_multiple"
 upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (multiple <link rel=\"stylesheet\">)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/link-tags.json#link:multiple",
+]
 
 [[ability]]
 id = "inliner.link_non_stylesheet_preserved"
 upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (non-stylesheet <link> preserved)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/link-tags.json#link:non-stylesheet-preserved",
+]
 
 [[ability]]
 id = "inliner.link_mixed_types"
 upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (mixed stylesheet and non-stylesheet <link>)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/link-tags.json#link:mixed-types",
+]
 
 [[ability]]
 id = "inliner.link_rel_case_exact"
 upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (exact lowercase rel=\"stylesheet\" match)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/link-tags.json#link:rel-case-mismatch",
+]
 
 [[ability]]
 id = "inliner.link_path_restriction"
 upstream = "CssInlinerPlugin::loadCssFromFiles on <link href> local paths"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Resolves local <link rel=\"stylesheet\"> paths only inside explicitly configured allowed directories (empty by default, held via os.Root) and rejects traversal, absolute paths, and escaping symlinks."
+tests = [
+  "security_test.go::TestRejectsLocalLinkWhenNoAllowedDirsConfigured",
+  "security_test.go::TestRejectsPathTraversalAndAbsoluteAndSiblingPrefix",
+  "security_test.go::TestRejectsSymlinkEscapingAllowedDir",
+]
 
 [[ability]]
 id = "inliner.link_remote_stylesheet"
 upstream = "CssInlinerPlugin::loadCssFromFiles on remote <link href> URLs"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Remote stylesheet fetching is disabled by default so inlining makes no outbound network requests; callers may opt in through a custom StylesheetLoader or pre-load CSS via configured files."
+tests = [
+  "security_test.go::TestRejectsRemoteAndSchemeStylesheetsByDefault",
+]
 
 [[ability]]
 id = "inliner.media_queries_preserved"
 upstream = "CssToInlineStyles::convert (@media rules preserved in <style>)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestMediaQueriesPreservedInStyleTag",
+  "testdata/conformance/style-tags.json#style:basic-with-media",
+  "testdata/conformance/style-tags.json#style:media-queries-only",
+]
 
 [[ability]]
 id = "inliner.specificity_and_cascade"
 upstream = "CssToInlineStyles::convert (selector specificity and cascade order)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:specificity-selectors",
+  "testdata/conformance/style-tags.json#style:cascade-same-specificity",
+]
 
 [[ability]]
 id = "inliner.existing_inline_styles"
 upstream = "CssToInlineStyles::convert (merge and preserve existing style attributes)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:existing-inline-precedence",
+  "testdata/conformance/style-tags.json#style:existing-inline-no-semicolon",
+]
 
 [[ability]]
 id = "inliner.important_specificity"
 upstream = "CssToInlineStyles::convert (!important overrides specificity and inline !important wins)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestImportantCascadeMatchesPHPFixtures",
+  "testdata/conformance/style-tags.json#style:important-overrides-specificity",
+  "testdata/conformance/style-tags.json#style:important-both-stylesheet-and-inline",
+]
 
 [[ability]]
 id = "inliner.important_vs_inline"
 upstream = "CssToInlineStyles::convert (stylesheet !important vs normal inline style)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestImportantCascadeMatchesPHPFixtures",
+  "testdata/conformance/style-tags.json#style:important-vs-existing-inline",
+]
 
 [[ability]]
 id = "inliner.pseudo_classes"
 upstream = "CssToInlineStyles::convert (dynamic pseudo-classes skipped, structural matched)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:pseudo-classes-and-elements",
+]
 
 [[ability]]
 id = "inliner.css_precedence"
 upstream = "Precedence across <style>, configured css-files, <link> tags, and inline styles"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestCSSFilesMatchPHPFixtures",
+  "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "testdata/conformance/css-files.json#files:combined-with-style-tag",
+  "testdata/conformance/css-files.json#files:combined-with-inline-style",
+  "testdata/conformance/link-tags.json#link:precedence-all-sources",
+]
 
 [[ability]]
 id = "inliner.shorthand_and_fonts"
 upstream = "CssToInlineStyles::convert (shorthand properties and quoted font families)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:shorthand-and-quoted-fonts",
+]
 
 [[ability]]
 id = "inliner.charset_and_utf8"
 upstream = "UTF-8 text, HTML entities, comments, and MSO conditional comments preserved"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestUTF8EntitiesAndMSOCommentsPreserved",
+  "testdata/conformance/style-tags.json#style:utf8-entities-comments",
+]
 
 [[ability]]
 id = "inliner.no_css_passthrough"
 upstream = "HTML with no CSS rules or empty <style> passes through cleanly"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "conformance_test.go::TestCSSFilesMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:no-css",
+  "testdata/conformance/style-tags.json#style:empty-style-tag",
+  "testdata/conformance/css-files.json#files:no-matching-selectors",
+]
 
 [[ability]]
 id = "inliner.empty_html"
 upstream = "Empty HTML input passed to CssInlinerPlugin"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Returns an empty string cleanly without error instead of throwing PHP 8's DOMDocument::loadHTML() ValueError."
+tests = [
+  "conformance_test.go::TestEmptyHTMLReturnsEmptyStringWithoutError",
+  "testdata/conformance/style-tags.json#style:empty-html",
+]
 
 [[ability]]
 id = "inliner.html_fragment"
 upstream = "HTML fragments without outer <html>/<body> wrappers"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:html-fragment",
+]
 
 [[ability]]
 id = "inliner.malformed_css"
 upstream = "Malformed CSS declarations ignored while valid rules still inline"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+  "testdata/conformance/style-tags.json#style:malformed-rule-with-valid",
+]
 
 [[ability]]
 id = "inliner.html_serialization"
 upstream = "DOMDocument HTML serialization (doctype, attribute order, declaration whitespace)"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Uses golang.org/x/net/html HTML5 serialization, which preserves modern doctypes and CSS declaration formatting instead of libxml2 HTML4 serialization."
+tests = [
+  "conformance_test.go::TestStyleTagsMatchPHPFixtures",
+]
 
 [[ability]]
 id = "inliner.custom_converter"
 upstream = "CssInlinerPlugin::__construct($filesToInline, ?CssToInlineStyles $converter)"
-status = "planned"
+status = "diverged"
 core = false
+reason = "PHP accepts a replacement CssToInlineStyles converter instance; Go configures functional options and custom StylesheetLoader implementations via New(...) rather than swapping the CSS engine."
+tests = [
+  "conformance_test.go::TestCustomStylesheetLoaderReplacesFilesystem",
+]
 
 [[ability]]
 id = "inliner.ignore_attribute"
 upstream = "HTML <style data-css-inline=\"ignore\"> blocks"
-status = "planned"
+status = "diverged"
 core = false
+reason = "PHP inlines every <style> block regardless of data-css-inline attributes; this port honors data-css-inline=\"ignore\" to skip marked style blocks, stylesheet links, and elements."
+tests = [
+  "conformance_test.go::TestDataCSSInlineIgnoreSkipped",
+]
+
+# ---------------------------------------------------------------------------
+# Mail message and multipart abilities (adapter PR)
+# ---------------------------------------------------------------------------
 
 [[ability]]
 id = "mail.html_body"
@@ -211,9 +336,13 @@ core = false
 
 [[ability]]
 id = "mail.charset_preserved"
-upstream = "CssInlinerPlugin::processHtmlTextPart (TextPart Content-Type charset)"
+upstream = "CssInlinerPlugin::processPart (TextPart Content-Type charset)"
 status = "planned"
 core = false
+
+# ---------------------------------------------------------------------------
+# Laravel framework integration abilities (adapter PR)
+# ---------------------------------------------------------------------------
 
 [[ability]]
 id = "laravel.config.css_files"

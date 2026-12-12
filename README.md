@@ -42,7 +42,7 @@ Follows [fedeisas/laravel-mail-css-inliner](https://github.com/fedeisas/laravel-
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| partial | 38 | 0 | 0 | 38 | 41 | 2026-12-12 |
+| partial | 38 | 20 | 6 | 12 | 41 | 2026-12-12 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-mail-css-inliner/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -64,10 +64,13 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-mail-css-inliner/blob
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 41 PHP fixtures (counted by `kit readme`)
+25 tests · 41 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-rust-mail-css-inliner`](https://github.com/bowerbird-si/laravel-rust-mail-css-inliner): the Rust version of this package.
 <!-- /kit:related -->
 
 ## Contributing
