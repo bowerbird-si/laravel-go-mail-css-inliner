@@ -108,7 +108,8 @@ func DefaultConfig() Config {
 }
 
 // ConfigFromEnv loads [Config] from env, falling back to [DefaultConfig] for
-// unset variables.
+// unset variables. Call [Config.Validate] or [Config.BuildInliner] to enforce
+// numeric bounds and path invariants when using ConfigFromEnv directly.
 func ConfigFromEnv(env *config.Env) (Config, error) {
 	cfg := DefaultConfig()
 	if env == nil {

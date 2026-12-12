@@ -4,15 +4,22 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/andybalholm/cascadia"
 	"github.com/vanng822/go-premailer/premailer"
 	"golang.org/x/net/html"
 )
 
 const maxElementDeclarationWork = 2_000_000
+
+var (
+	unmergableSelectorRE   = regexp.MustCompile(`(?i)\:{1,2}(visited|active|hover|focus|link|root|in-range|invalid|valid|after|before|selection|target|first\-(line|letter))|^\@`)
+	notSupportedSelectorRE = regexp.MustCompile(`(?i)\:(checked|disabled|enabled|lang)`)
+)
 
 // Inliner inlines CSS from <style> blocks, explicitly configured CSS files,
 // and (when opted in) allowed <link rel="stylesheet"> tags into HTML style
@@ -20,9 +27,10 @@ const maxElementDeclarationWork = 2_000_000
 //
 // PHP equivalent: Fedeisas\LaravelMailCssInliner\CssInlinerPlugin.
 //
-// Inliner is safe for concurrent use across goroutines. Call [Inliner.Close]
-// when done if [WithAllowedLinkDir] was configured and you want to release
-// directory handles immediately rather than waiting for garbage collection.
+// Inliner is safe for concurrent use across goroutines. Custom
+// [StylesheetLoader] implementations may therefore be called concurrently.
+// Call [Inliner.Close] when done if [WithAllowedLinkDir] was configured and
+// you want to release held directory handles immediately.
 type Inliner struct {
 	mu              sync.RWMutex
 	closed          bool
@@ -71,7 +79,7 @@ func New(opts ...Option) (*Inliner, error) {
 
 	// Validate configured CSS at build time so bad configuration fails fast.
 	buildBudget := newCSSBudget(cfg.options.MaxCSSRules, cfg.options.MaxCSSDeclarations)
-	if _, err := validateCSSStylesheet(configured.String(), buildBudget); err != nil {
+	if _, _, err := validateCSSStylesheet(configured.String(), buildBudget); err != nil {
 		return nil, err
 	}
 
@@ -154,9 +162,9 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 	}
 
 	in.mu.RLock()
-	defer in.mu.RUnlock()
-
-	if in.closed {
+	closed := in.closed
+	in.mu.RUnlock()
+	if closed {
 		return "", &Error{
 			Kind:    ErrInline,
 			Message: "inliner has been closed",
@@ -210,29 +218,41 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 	}
 
 	// Validate every CSS source (<style> blocks in HTML/SVG, external CSS, and
-	// existing inline style="..." attributes) before invoking the inliner.
+	// all existing inline style="..." attributes) before invoking the inliner.
 	budget := newCSSBudget(opts.MaxCSSRules, opts.MaxCSSDeclarations)
 	var sanitizedStyleCSS strings.Builder
+	var allRules []validatedRule
 	for _, block := range inspected.styleBlocks {
-		sanitized, valErr := validateCSSStylesheet(block.css, budget)
+		sanitized, rules, valErr := validateCSSStylesheet(block.css, budget)
 		if valErr != nil {
 			return "", valErr
 		}
 		if block.active && sanitized != "" {
 			sanitizedStyleCSS.WriteString(sanitized)
+			allRules = append(allRules, rules...)
 		}
 	}
 
-	sanitizedExternalCSS, err := validateCSSStylesheet(combinedExternal.String(), budget)
+	sanitizedExternalCSS, externalRules, err := validateCSSStylesheet(combinedExternal.String(), budget)
 	if err != nil {
 		return "", err
 	}
+	allRules = append(allRules, externalRules...)
 
-	// Validate existing inline styles and capture per-node !important inline
-	// declarations so they survive inlining unchanged.
+	// Validate every inline style attribute (including duplicates removed during
+	// HTML5 canonicalization) so no attribute can bypass validation.
+	for _, rawStyle := range inspected.inlineStyles {
+		if _, valErr := validateInlineStyle(rawStyle, budget); valErr != nil {
+			return "", valErr
+		}
+	}
+
+	// Capture per-node !important inline declarations on the winning first
+	// style attribute so they survive inlining unchanged.
 	inlineImportant := make(map[*html.Node]map[string]string)
+	impBudget := newCSSBudget(opts.MaxCSSRules, maxElementDeclarationWork)
 	for node, rawStyle := range inspected.inlineStyleNodes {
-		decls, valErr := validateInlineStyle(rawStyle, budget)
+		decls, valErr := validateInlineStyle(rawStyle, impBudget)
 		if valErr != nil {
 			return "", valErr
 		}
@@ -246,32 +266,41 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 		}
 	}
 
-	// Bound combined selector/declaration matching work.
-	if inspected.elementCount > 0 && budget.declarations > maxElementDeclarationWork/inspected.elementCount {
-		return "", &Error{
-			Kind:    ErrOutputTooLarge,
-			Message: "element and CSS declaration workload exceeded safe bound",
-		}
-	}
-
-	// Remove extracted <link rel="stylesheet"> tags when LinkPolicyReject and !KeepLinkTags.
+	// Track exact DOM nodes intentionally removed so post-inlining verification
+	// compares retained nodes 1-to-1 without tag-name ambiguity.
+	removedNodes := make(map[*html.Node]struct{})
 	if opts.LinkPolicy == LinkPolicyReject && !opts.KeepLinkTags {
 		for _, link := range inspected.stylesheetLinks {
 			if link.node.Parent != nil {
 				link.node.Parent.RemoveChild(link.node)
+				removedNodes[link.node] = struct{}{}
 			}
 		}
 	}
 
-	// Run go-premailer only when there are sanitized CSS rules to inline, or when
-	// class/id/style-tag cleanup is explicitly requested.
+	// Pre-remove active <style> nodes when KeepStyleTags is false so base byte
+	// measurement and output verification match the exact retained tree.
+	if !opts.KeepStyleTags {
+		for _, block := range inspected.styleBlocks {
+			if block.active && block.node.Parent != nil {
+				block.node.Parent.RemoveChild(block.node)
+				removedNodes[block.node] = struct{}{}
+			}
+		}
+	}
+
 	hasRulesToInline := sanitizedStyleCSS.Len() > 0 || sanitizedExternalCSS != ""
 	if hasRulesToInline {
+		// Measure base serialized size and bound selector-element-declaration
+		// work and projected style expansion BEFORE invoking go-premailer so
+		// Transform() cannot allocate an unbounded intermediate HTML string.
+		if err := checkExpansionBudget(inspected, allRules, opts); err != nil {
+			return "", err
+		}
 		if err := applyPremailer(inspected, sanitizedStyleCSS.String(), sanitizedExternalCSS, inlineImportant, opts); err != nil {
 			return "", err
 		}
 	} else {
-		// Even with no rules to inline, honor KeepStyleTags=false, KeepClasses=false, KeepIDs=false.
 		cleanupDOMWithoutRules(inspected, opts)
 	}
 
@@ -293,19 +322,112 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 
 	output := bw.buf.String()
 
-	// Defense in depth: reparse serialized output and confirm inlining introduced
-	// no HTML attribute other than style.
-	if err := verifyInlinedOutput(output, inspected.elementSignatures); err != nil {
+	// Defense in depth: reparse serialized output and confirm retained elements
+	// match 1-to-1 and gained no HTML attribute other than a single style.
+	if err := verifyInlinedOutput(output, inspected.elementSignatures, removedNodes); err != nil {
 		return "", err
 	}
 
 	return output, nil
 }
 
+// checkExpansionBudget measures the exact base rendered byte count (without
+// buffering) and projects selector-element-declaration applications and output
+// growth before go-premailer runs.
+func checkExpansionBudget(inspected *htmlInspection, rules []validatedRule, opts Options) error {
+	// Measure base serialized byte length (zero-allocation counter). When
+	// class or id attributes will be stripped, allow for their removal so
+	// stripping cannot trigger false positives while still bounding output
+	// before go-premailer runs.
+	strippedAttrBytes := 0
+	if !opts.KeepClasses || !opts.KeepIDs {
+		for _, el := range inspected.elements {
+			if el.Parent == nil {
+				continue
+			}
+			for _, a := range el.Attr {
+				key := strings.ToLower(a.Key)
+				if (!opts.KeepClasses && key == "class") || (!opts.KeepIDs && key == "id") {
+					strippedAttrBytes += len(a.Key) + len(a.Val) + 4
+				}
+			}
+		}
+	}
+	cw := &countingWriter{limit: opts.MaxOutputBytes + strippedAttrBytes}
+	if err := html.Render(cw, inspected.doc); err != nil {
+		if cw.exceeded {
+			return &Error{
+				Kind:    ErrOutputTooLarge,
+				Message: fmt.Sprintf("inlined HTML exceeded %d bytes", opts.MaxOutputBytes),
+			}
+		}
+		return &Error{
+			Kind:    ErrInline,
+			Message: "failed to measure base HTML output",
+			Cause:   err,
+		}
+	}
+	baseBytes := max(cw.written-strippedAttrBytes, 0)
+
+	projectedOutput := baseBytes
+	totalApplications := 0
+	perNodeProps := make(map[*html.Node]map[string]int)
+
+	for _, rule := range rules {
+		for _, sel := range rule.selectors {
+			if unmergableSelectorRE.MatchString(sel) || notSupportedSelectorRE.MatchString(sel) || strings.Contains(sel, "*") {
+				continue
+			}
+			compiled, err := cascadia.Compile(sel)
+			if err != nil {
+				continue
+			}
+			for _, el := range inspected.elements {
+				if el.Parent == nil || !compiled.Match(el) {
+					continue
+				}
+				totalApplications += len(rule.decls)
+				if totalApplications > maxElementDeclarationWork {
+					return &Error{
+						Kind:    ErrOutputTooLarge,
+						Message: "selector, element, and CSS declaration workload exceeded safe bound",
+					}
+				}
+				propMap := perNodeProps[el]
+				if propMap == nil {
+					propMap = make(map[string]int, len(rule.decls))
+					perNodeProps[el] = propMap
+					if _, hadStyle := inspected.inlineStyleNodes[el]; !hadStyle {
+						projectedOutput += len(` style=""`)
+					}
+				}
+				for _, d := range rule.decls {
+					key := strings.ToLower(d.property)
+					dLen := worstCaseFormattedDeclBytes(d)
+					if prev := propMap[key]; dLen > prev {
+						projectedOutput += dLen - prev
+						propMap[key] = dLen
+					}
+				}
+				if projectedOutput > opts.MaxOutputBytes {
+					return &Error{
+						Kind:    ErrOutputTooLarge,
+						Message: fmt.Sprintf("inlined HTML exceeded %d bytes", opts.MaxOutputBytes),
+					}
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
 func (in *Inliner) loadLinkStylesheet(href string, alreadyUsed int) (string, error) {
 	maxCSS := in.options.MaxCSSBytes
 	remaining := max(maxCSS-alreadyUsed, 0)
 
+	// Custom loader runs outside in.mu so a loader that calls Close cannot
+	// deadlock, while every returned error is normalized to redact raw URLs.
 	if in.loader != nil {
 		if containsControlChar(href) {
 			return "", &Error{
@@ -322,13 +444,28 @@ func (in *Inliner) loadLinkStylesheet(href string, alreadyUsed int) (string, err
 		}
 		cssText, err := in.loader.Load(trimmed, remaining)
 		if err != nil {
-			if errors.Is(err, ErrCSSTooLarge) ||
-				errors.Is(err, ErrRemoteStylesheetDisabled) ||
-				errors.Is(err, ErrDisallowedStylesheetPath) ||
-				errors.Is(err, ErrLoader) {
-				return "", err
+			switch {
+			case errors.Is(err, ErrCSSTooLarge):
+				return "", &Error{
+					Kind:    ErrCSSTooLarge,
+					Message: fmt.Sprintf("CSS exceeded %d bytes", maxCSS),
+					Cause:   err,
+				}
+			case errors.Is(err, ErrRemoteStylesheetDisabled):
+				return "", &Error{
+					Kind:    ErrRemoteStylesheetDisabled,
+					Message: fmt.Sprintf("href %q", sanitizeHref(trimmed)),
+					Cause:   err,
+				}
+			case errors.Is(err, ErrDisallowedStylesheetPath):
+				return "", &Error{
+					Kind:    ErrDisallowedStylesheetPath,
+					Message: fmt.Sprintf("href %q", sanitizeHref(trimmed)),
+					Cause:   err,
+				}
+			default:
+				return "", LoaderError(trimmed, err)
 			}
-			return "", LoaderError(trimmed, err)
 		}
 		if len(cssText) > remaining {
 			return "", &Error{
@@ -346,6 +483,14 @@ func (in *Inliner) loadLinkStylesheet(href string, alreadyUsed int) (string, err
 		}
 	}
 
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	if in.closed {
+		return "", &Error{
+			Kind:    ErrInline,
+			Message: "inliner has been closed",
+		}
+	}
 	return resolveAllowedLink(href, in.allowedLinkDirs, alreadyUsed, maxCSS)
 }
 
@@ -383,10 +528,12 @@ func applyPremailer(
 		removeAttr(saved.node, "pr-el-id")
 	}
 
-	// Mark every original <style> block with data-premailer="ignore" so
-	// go-premailer preserves their exact DOM positions and contents.
+	// Mark every remaining original <style> block with data-premailer="ignore"
+	// so go-premailer preserves their exact DOM positions and contents.
 	for _, block := range inspected.styleBlocks {
-		setAttr(block.node, "data-premailer", "ignore")
+		if block.node.Parent != nil {
+			setAttr(block.node, "data-premailer", "ignore")
+		}
 	}
 
 	// Append synthetic <style> node(s) in exact cascade order:
@@ -414,16 +561,15 @@ func applyPremailer(
 		}
 	}
 
-	// Restore original data-premailer attributes on original <style> blocks and
-	// remove active original <style> blocks if KeepStyleTags is false.
+	// Restore original data-premailer attributes on retained <style> blocks.
 	for _, block := range inspected.styleBlocks {
+		if block.node.Parent == nil {
+			continue
+		}
 		if block.origPremailer == nil {
 			removeAttr(block.node, "data-premailer")
 		} else {
 			setAttr(block.node, "data-premailer", *block.origPremailer)
-		}
-		if !opts.KeepStyleTags && block.active && block.node.Parent != nil {
-			block.node.Parent.RemoveChild(block.node)
 		}
 	}
 
@@ -457,30 +603,15 @@ func applyPremailer(
 }
 
 func cleanupDOMWithoutRules(inspected *htmlInspection, opts Options) {
-	if !opts.KeepStyleTags {
-		for _, block := range inspected.styleBlocks {
-			if block.active && block.node.Parent != nil {
-				block.node.Parent.RemoveChild(block.node)
-			}
-		}
-	}
 	if opts.KeepClasses && opts.KeepIDs {
 		return
 	}
-	stack := []*html.Node{inspected.doc}
-	for len(stack) > 0 {
-		node := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if node.Type == html.ElementNode {
-			if !opts.KeepClasses {
-				removeAttr(node, "class")
-			}
-			if !opts.KeepIDs {
-				removeAttr(node, "id")
-			}
+	for _, node := range inspected.elements {
+		if !opts.KeepClasses {
+			removeAttr(node, "class")
 		}
-		for c := node.LastChild; c != nil; c = c.PrevSibling {
-			stack = append(stack, c)
+		if !opts.KeepIDs {
+			removeAttr(node, "id")
 		}
 	}
 }
@@ -491,42 +622,35 @@ func finalizeElementAttributes(
 	opts Options,
 ) error {
 	postBudget := newCSSBudget(maxElementDeclarationWork, maxElementDeclarationWork)
-	stack := []*html.Node{inspected.doc}
-	for len(stack) > 0 {
-		node := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-
-		if node.Type == html.ElementNode {
-			if !opts.KeepClasses {
-				removeAttr(node, "class")
-			}
-			if !opts.KeepIDs {
-				removeAttr(node, "id")
-			}
-			if curStyle, ok := getAttr(node, "style"); ok {
-				origStyle, hadOrig := inspected.inlineStyleNodes[node]
-				if !hadOrig || curStyle != origStyle {
-					decls, err := validateInlineStyle(curStyle, postBudget)
-					if err != nil {
-						return err
-					}
-					if impMap := inlineImportant[node]; len(impMap) > 0 {
-						for idx := range decls {
-							if impVal, isImp := impMap[strings.ToLower(decls[idx].property)]; isImp {
-								decls[idx].value = impVal
-								decls[idx].important = true
-							}
+	for _, node := range inspected.elements {
+		if node.Parent == nil {
+			continue
+		}
+		if !opts.KeepClasses {
+			removeAttr(node, "class")
+		}
+		if !opts.KeepIDs {
+			removeAttr(node, "id")
+		}
+		if curStyle, ok := getAttr(node, "style"); ok {
+			origStyle, hadOrig := inspected.inlineStyleNodes[node]
+			if !hadOrig || curStyle != origStyle {
+				decls, err := validateInlineStyle(curStyle, postBudget)
+				if err != nil {
+					return err
+				}
+				if impMap := inlineImportant[node]; len(impMap) > 0 {
+					for idx := range decls {
+						if impVal, isImp := impMap[strings.ToLower(decls[idx].property)]; isImp {
+							decls[idx].value = impVal
+							decls[idx].important = true
 						}
 					}
-					if len(decls) > 0 {
-						setAttr(node, "style", formatStyleDeclarations(decls, opts.MinifyCSS))
-					}
+				}
+				if len(decls) > 0 {
+					setAttr(node, "style", formatStyleDeclarations(decls, opts.MinifyCSS))
 				}
 			}
-		}
-
-		for c := node.LastChild; c != nil; c = c.PrevSibling {
-			stack = append(stack, c)
 		}
 	}
 	return nil

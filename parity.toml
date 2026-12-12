@@ -196,11 +196,13 @@ tests = [
 [[ability]]
 id = "inliner.css_precedence"
 upstream = "Precedence across <style>, configured css-files, <link> tags, and inline styles"
-status = "covered"
+status = "diverged"
 core = false
+reason = "Applies source order strictly across stylesheets (<style> blocks, then configured CSS files, then <link rel=\"stylesheet\"> files, then extra CSS, then inline style), so an equal-specificity rule in configured or linked CSS always overrides earlier <style> blocks even when a <style> block defines multiple rules; PHP's css-to-inline-styles resets rule order indices per CSS source."
 tests = [
   "conformance_test.go::TestCSSFilesMatchPHPFixtures",
   "conformance_test.go::TestLinkTagsMatchPHPFixtures",
+  "conformance_test.go::TestCSSPrecedenceMultipleStyleRulesOverriddenByConfiguredCSS",
   "testdata/conformance/css-files.json#files:combined-with-style-tag",
   "testdata/conformance/css-files.json#files:combined-with-inline-style",
   "testdata/conformance/link-tags.json#link:precedence-all-sources",

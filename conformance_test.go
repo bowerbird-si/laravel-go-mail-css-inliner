@@ -289,12 +289,21 @@ func ptrEqual(a, b *string) bool {
 }
 
 func TestStyleTagsMatchPHPFixtures(t *testing.T) {
+	passthroughTexts := map[string]string{
+		"style:no-css":          "No styles here",
+		"style:empty-style-tag": "Empty style",
+	}
 	for _, c := range loadFixture(t, "style-tags.json") {
 		if c.ID == "style:empty-html" {
 			continue
 		}
 		t.Run(c.ID, func(t *testing.T) {
-			assertCaseMatchesPHP(t, c)
+			out := assertCaseMatchesPHP(t, c)
+			if wantText, ok := passthroughTexts[c.ID]; ok {
+				if !strings.Contains(out, "<p>"+wantText+"</p>") {
+					t.Fatalf("case %q: expected preserved paragraph %q in output:\n%s", c.ID, wantText, out)
+				}
+			}
 		})
 	}
 }
@@ -359,7 +368,10 @@ func TestMediaQueriesPreservedInStyleTag(t *testing.T) {
 func TestCSSFilesMatchPHPFixtures(t *testing.T) {
 	for _, c := range loadFixture(t, "css-files.json") {
 		t.Run(c.ID, func(t *testing.T) {
-			assertCaseMatchesPHP(t, c)
+			out := assertCaseMatchesPHP(t, c)
+			if c.ID == "files:no-matching-selectors" && !strings.Contains(out, "<p>Unmatched</p>") {
+				t.Fatalf("case %q: expected preserved paragraph text in output:\n%s", c.ID, out)
+			}
 		})
 	}
 }
@@ -468,5 +480,74 @@ func TestInlinerOptionsControlOutputFormattingAndTagRetention(t *testing.T) {
 	}
 	if !strings.Contains(out, `style="color:#111;font-size:16px"`) && !strings.Contains(out, `style="font-size:16px;color:#111"`) {
 		t.Fatalf("expected minified style attribute, got: %s", out)
+	}
+}
+
+func TestStylesheetLinkBeforeRetainedLinkSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "theme.css"), []byte("p { color: #0f766e; }"), 0o600); err != nil {
+		t.Fatalf("write theme.css: %v", err)
+	}
+	inliner, err := mailcssinliner.New(mailcssinliner.WithAllowedLinkDir(dir))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = inliner.Close() }()
+
+	htmlInput := `<!DOCTYPE html><html><head>` +
+		`<link rel="stylesheet" href="theme.css">` +
+		`<link itemprop="target" href="https://example.test/watch?id=1">` +
+		`</head><body><p>Hello</p></body></html>`
+
+	out, err := inliner.Inline(htmlInput)
+	if err != nil {
+		t.Fatalf("Inline failed when stylesheet link precedes retained link: %v", err)
+	}
+	dom := inspectGoHTML(t, out)
+	if len(dom.RemainingLinks) != 1 || dom.RemainingLinks[0]["itemprop"] != "target" {
+		t.Fatalf("expected retained itemprop link only, got %+v", dom.RemainingLinks)
+	}
+	if len(dom.StyledElements) != 1 || dom.StyledElements[0].Declarations["color"] != "#0f766e" {
+		t.Fatalf("expected inlined color #0f766e, got %+v", dom.StyledElements)
+	}
+}
+
+func TestStyleMediaAndPremailerIgnoreAttributesMatchPHP(t *testing.T) {
+	inliner, err := mailcssinliner.New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	htmlInput := `<!DOCTYPE html><html><head>` +
+		`<style media="screen">.screen { color: #1d4ed8; }</style>` +
+		`<style data-premailer="ignore">.pm { font-weight: bold; }</style>` +
+		`</head><body><p class="screen pm">Hello</p></body></html>`
+
+	out, err := inliner.Inline(htmlInput)
+	if err != nil {
+		t.Fatalf("Inline failed: %v", err)
+	}
+	dom := inspectGoHTML(t, out)
+	if len(dom.StyledElements) != 1 {
+		t.Fatalf("expected 1 styled element, got %+v", dom.StyledElements)
+	}
+	if dom.StyledElements[0].Declarations["color"] != "#1d4ed8" || dom.StyledElements[0].Declarations["font-weight"] != "bold" {
+		t.Fatalf("expected both media=screen and data-premailer=ignore style blocks to inline, got %+v", dom.StyledElements[0].Declarations)
+	}
+}
+
+func TestCSSPrecedenceMultipleStyleRulesOverriddenByConfiguredCSS(t *testing.T) {
+	inliner, err := mailcssinliner.New(mailcssinliner.WithCSS("p { color: blue; }"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	htmlInput := `<!DOCTYPE html><html><head><style>p { color: red; } p { color: green; }</style></head><body><p>Text</p></body></html>`
+	out, err := inliner.Inline(htmlInput)
+	if err != nil {
+		t.Fatalf("Inline: %v", err)
+	}
+	dom := inspectGoHTML(t, out)
+	if len(dom.StyledElements) != 1 || dom.StyledElements[0].Declarations["color"] != "blue" {
+		t.Fatalf("expected configured CSS to override multiple equal-specificity <style> rules, got %+v", dom.StyledElements)
 	}
 }

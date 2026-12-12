@@ -129,7 +129,7 @@ Follows [fedeisas/laravel-mail-css-inliner](https://github.com/fedeisas/laravel-
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 38 | 26 | 12 | 0 | 41 | 2026-12-12 |
+| full | 38 | 25 | 13 | 0 | 41 | 2026-12-12 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-mail-css-inliner/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -140,6 +140,7 @@ Every deliberate difference recorded as `diverged` in [`parity.toml`](parity.tom
 
 - **Local `<link rel="stylesheet">` path restriction (`inliner.link_path_restriction`):** Local `<link>` paths resolve only inside explicitly configured allowed directories (`AllowedLinkDirs`, empty by default, held via `os.Root`). Traversal (`..`), absolute paths, backslashes, NUL bytes, and symlinks leaving configured roots are rejected.
 - **Remote `<link rel="stylesheet">` fetching (`inliner.link_remote_stylesheet`):** Remote stylesheet fetching (`http://`, `https://`, `//`, `file:`, `data:`, and other URI schemes) is disabled by default so inlining makes no outbound network requests. Supply a custom `StylesheetLoader` or pre-load CSS via configured files when external styles are needed.
+- **Cross-source CSS precedence (`inliner.css_precedence`):** Applies source order strictly across stylesheets (`<style>` blocks, then configured CSS files, then `<link rel="stylesheet">` files, then extra CSS, then inline `style`), so equal-specificity rules in configured or linked CSS always override earlier `<style>` blocks even when a `<style>` block defines multiple rules; PHP's `css-to-inline-styles` resets rule order indices per CSS source.
 - **Empty HTML input (`inliner.empty_html`):** Empty HTML input returns an empty string without error instead of throwing PHP 8's `DOMDocument::loadHTML()` `ValueError`.
 - **HTML5 serialization (`inliner.html_serialization`):** Uses `golang.org/x/net/html` HTML5 serialization rather than libxml2 HTML4 serialization (doctype, attribute ordering, quote escaping, and declaration whitespace may differ while inlined CSS declarations match).
 - **Custom converter (`inliner.custom_converter`):** PHP accepts a replacement `CssToInlineStyles` instance; Go configures functional options and custom `StylesheetLoader` implementations via `mailcssinliner.New(...)` rather than swapping the CSS engine.
@@ -177,7 +178,7 @@ See the [documentation](docs/index.md) for [Getting started](docs/getting-starte
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-40 tests · 41 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
+49 tests · 41 PHP fixtures · 2 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

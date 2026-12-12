@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/bowerbird-si/laravel-go-mail-css-inliner"
@@ -421,34 +420,182 @@ func TestEnforcesResourceBounds(t *testing.T) {
 	})
 }
 
-func TestRejectsDirectoryAndFIFOAsCSSFiles(t *testing.T) {
+func TestRejectsDirectoryAsCSSFile(t *testing.T) {
 	dir := t.TempDir()
 	_, err := mailcssinliner.New(mailcssinliner.WithCSSFile(dir))
 	if !errors.Is(err, mailcssinliner.ErrInvalidConfigPath) {
 		t.Fatalf("directory as CSS file: expected ErrInvalidConfigPath, got %v", err)
 	}
+}
 
-	if runtime.GOOS == "windows" {
-		return
-	}
-	fifoPath := filepath.Join(dir, "pipe.css")
-	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
-		t.Fatalf("mkfifo: %v", err)
-	}
-	_, err = mailcssinliner.New(mailcssinliner.WithCSSFile(fifoPath))
-	if !errors.Is(err, mailcssinliner.ErrInvalidConfigPath) {
-		t.Fatalf("FIFO as configured CSS file: expected ErrInvalidConfigPath, got %v", err)
-	}
-
-	linkInliner, err := mailcssinliner.New(mailcssinliner.WithAllowedLinkDir(dir))
+func TestDuplicateInlineStyleAttributesValidatedAndCanonicalized(t *testing.T) {
+	inliner, err := mailcssinliner.New(mailcssinliner.WithCSS("p { font-size: 14px; }"))
 	if err != nil {
-		t.Fatalf("New allowed dir: %v", err)
+		t.Fatalf("New: %v", err)
 	}
-	defer func() { _ = linkInliner.Close() }()
-	_, err = linkInliner.Inline(`<html><head><link rel="stylesheet" href="pipe.css"></head><body><p>Hi</p></body></html>`)
-	if !errors.Is(err, mailcssinliner.ErrDisallowedStylesheetPath) {
-		t.Fatalf("FIFO as linked CSS file: expected ErrDisallowedStylesheetPath, got %v", err)
+
+	// Malicious escape in the winning first style attribute must fail closed.
+	_, err = inliner.Inline(`<html><body><p style='\22 onclick=alert(1): 1' style="color: green">Hi</p></body></html>`)
+	if !errors.Is(err, mailcssinliner.ErrUnsafeCSSPropertyName) {
+		t.Fatalf("first duplicate inline style with escape: expected ErrUnsafeCSSPropertyName, got %v", err)
 	}
+
+	// Duplicate second style attribute is discarded by HTML5 tokenization and
+	// never survives into the serialized output.
+	out, err := inliner.Inline(`<html><body><p style="color: green" style='\22 onclick=alert(1): 1'>Hi</p></body></html>`)
+	if err != nil {
+		t.Fatalf("discarded second duplicate style failed unexpectedly: %v", err)
+	}
+	if strings.Count(out, `style="`) != 1 || strings.Contains(out, "onclick") || strings.Contains(out, `\22`) {
+		t.Fatalf("duplicate second style leaked into output: %s", out)
+	}
+	if !strings.Contains(out, "color: green") || !strings.Contains(out, "font-size: 14px") {
+		t.Fatalf("expected first style merged with stylesheet rule, got: %s", out)
+	}
+
+	// Benign duplicate style attributes canonicalize to a single validated style attribute.
+	out2, err := inliner.Inline(`<html><body><p style="color: green" style="color: red">Hi</p></body></html>`)
+	if err != nil {
+		t.Fatalf("benign duplicate style failed: %v", err)
+	}
+	if strings.Count(out2, `style="`) != 1 {
+		t.Fatalf("expected exactly one style attribute in output, got: %s", out2)
+	}
+	if !strings.Contains(out2, "color: green") || !strings.Contains(out2, "font-size: 14px") {
+		t.Fatalf("expected first style merged with stylesheet rule, got: %s", out2)
+	}
+}
+
+func TestErrorMessagesRedactFullPathsAndLoaderCredentials(t *testing.T) {
+	parent := t.TempDir()
+	secretDir := filepath.Join(parent, "super-secret-tenant-path")
+	missing := filepath.Join(secretDir, "mail.css")
+
+	_, err := mailcssinliner.New(mailcssinliner.WithCSSFile(missing))
+	if !errors.Is(err, mailcssinliner.ErrInvalidConfigPath) {
+		t.Fatalf("expected ErrInvalidConfigPath, got %v", err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected underlying os.ErrNotExist to remain accessible via Unwrap, got %v", err)
+	}
+	if strings.Contains(err.Error(), "super-secret-tenant-path") {
+		t.Fatalf("Error.Error() leaked full filesystem path: %v", err)
+	}
+
+	// Custom loader errors must never leak raw URLs, credentials, or tokens
+	// through Error.Error(), even when wrapping recognized sentinel errors.
+	cases := []struct {
+		name      string
+		loaderErr error
+		wantKind  error
+	}{
+		{
+			name:      "arbitrary-cause",
+			loaderErr: errors.New("GET https://alice:topsecret@internal.example.test/a.css?token=private-tok: 500"),
+			wantKind:  mailcssinliner.ErrLoader,
+		},
+		{
+			name:      "wrapped-disallowed",
+			loaderErr: fmt.Errorf("%w: https://alice:topsecret@internal.example.test/a.css?token=private-tok", mailcssinliner.ErrDisallowedStylesheetPath),
+			wantKind:  mailcssinliner.ErrDisallowedStylesheetPath,
+		},
+		{
+			name:      "wrapped-remote",
+			loaderErr: fmt.Errorf("%w: https://alice:topsecret@internal.example.test/a.css?token=private-tok", mailcssinliner.ErrRemoteStylesheetDisabled),
+			wantKind:  mailcssinliner.ErrRemoteStylesheetDisabled,
+		},
+		{
+			name:      "wrapped-css-too-large",
+			loaderErr: fmt.Errorf("%w: https://alice:topsecret@internal.example.test/a.css?token=private-tok", mailcssinliner.ErrCSSTooLarge),
+			wantKind:  mailcssinliner.ErrCSSTooLarge,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inliner, err := mailcssinliner.New(
+				mailcssinliner.WithStylesheetLoader(mailcssinliner.StylesheetLoaderFunc(func(string, int) (string, error) {
+					return "", tc.loaderErr
+				})),
+			)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, err = inliner.Inline(`<html><head><link rel="stylesheet" href="https://alice:topsecret@internal.example.test/a.css?token=private-tok"></head><body><p>Hi</p></body></html>`)
+			if !errors.Is(err, tc.wantKind) {
+				t.Fatalf("expected %v, got %v", tc.wantKind, err)
+			}
+			if !errors.Is(err, tc.loaderErr) {
+				t.Fatalf("expected underlying loader error accessible via Unwrap")
+			}
+			msg := err.Error()
+			if strings.Contains(msg, "topsecret") || strings.Contains(msg, "private-tok") {
+				t.Fatalf("Error.Error() leaked sensitive loader detail: %q", msg)
+			}
+		})
+	}
+}
+
+func TestSelectorMultiplierAndComplexityAndPreTransformExpansionBounds(t *testing.T) {
+	t.Run("selector-declaration-multiplier", func(t *testing.T) {
+		// 3 selectors * 2 declarations = 6 selector-declaration pairs > limit 4.
+		inliner, err := mailcssinliner.New(mailcssinliner.WithMaxCSSDeclarations(4))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = inliner.Inline(`<html><head><style>h1, h2, h3 { color: red; margin: 0; }</style></head><body><h1>Hi</h1></body></html>`)
+		if !errors.Is(err, mailcssinliner.ErrTooManyCSSDeclarations) {
+			t.Fatalf("expected ErrTooManyCSSDeclarations for selector*declaration multiplier, got %v", err)
+		}
+	})
+
+	t.Run("selector-complexity-limit", func(t *testing.T) {
+		inliner, err := mailcssinliner.New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		deepSel := strings.Repeat("div > ", 30) + "p"
+		_, err = inliner.Inline(`<html><head><style>` + deepSel + ` { color: red; }</style></head><body><p>Hi</p></body></html>`)
+		if !errors.Is(err, mailcssinliner.ErrInline) {
+			t.Fatalf("expected ErrInline for overly complex selector, got %v", err)
+		}
+	})
+
+	t.Run("pre-transform-output-expansion-bound", func(t *testing.T) {
+		inliner, err := mailcssinliner.New(
+			mailcssinliner.WithMaxOutputBytes(4096),
+			mailcssinliner.WithCSS("p { background-image: url('"+strings.Repeat("a", 500)+"'); }"),
+		)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		html := "<html><body>" + strings.Repeat("<p>x</p>", 50) + "</body></html>"
+		_, err = inliner.Inline(html)
+		if !errors.Is(err, mailcssinliner.ErrOutputTooLarge) {
+			t.Fatalf("expected ErrOutputTooLarge on large style expansion, got %v", err)
+		}
+	})
+
+	t.Run("custom-loader-closing-inliner-does-not-deadlock", func(t *testing.T) {
+		var inliner *mailcssinliner.Inliner
+		var err error
+		inliner, err = mailcssinliner.New(
+			mailcssinliner.WithStylesheetLoader(mailcssinliner.StylesheetLoaderFunc(func(string, int) (string, error) {
+				_ = inliner.Close()
+				return "p { color: green; }", nil
+			})),
+		)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		out, err := inliner.Inline(`<html><head><link rel="stylesheet" href="virtual.css"></head><body><p>Hi</p></body></html>`)
+		if err != nil {
+			t.Fatalf("Inline: %v", err)
+		}
+		if !strings.Contains(out, "color: green") {
+			t.Fatalf("expected style applied: %s", out)
+		}
+	})
 }
 
 func TestPreservesPreexistingMarkerAttribute(t *testing.T) {

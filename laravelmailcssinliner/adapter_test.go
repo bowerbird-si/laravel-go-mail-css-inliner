@@ -218,10 +218,32 @@ func TestQueuedMailInlinedBeforeQueueing(t *testing.T) {
 	}
 
 	sent.AssertQueued(func(m orderShippedMailable, q mail.QueuedEmail) bool {
-		return m.OrderID == 99 &&
-			q.Queue == "emails" &&
-			q.Delay == 30*time.Second &&
-			strings.Contains(q.HTML, "color: #2563eb")
+		if m.OrderID != 99 || q.Queue != "emails" || q.Delay != 30*time.Second {
+			return false
+		}
+		dom := inspectHTMLDOM(t, q.HTML)
+		if len(dom.StyledElements) != 1 {
+			t.Errorf("expected 1 styled element in queued HTML, got %d (%+v)\nhtml:\n%s", len(dom.StyledElements), dom.StyledElements, q.HTML)
+			return false
+		}
+		return dom.StyledElements[0].Tag == "span" &&
+			dom.StyledElements[0].Declarations["color"] == "#2563eb"
+	})
+}
+
+func TestFromPanicsWhenPackageNotRegistered(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Env: config.NewEnv(baseTestEnv()),
+	})
+
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected panic when calling Send without registering laravelmailcssinliner.New()")
+		}
+	}()
+	_ = laravelmailcssinliner.To(mail.Addr("buyer@example.test")).Send(client.Context(), mail.Message{
+		Subject: "Unregistered",
+		HTML:    "<p>Hi</p>",
 	})
 }
 

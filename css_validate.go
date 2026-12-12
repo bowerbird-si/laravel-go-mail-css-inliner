@@ -7,7 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-const maxCSSAtRuleDepth = 32
+const (
+	maxCSSAtRuleDepth  = 32
+	maxSelectorBytes   = 512
+	maxSelectorClauses = 24
+)
 
 type cssBudget struct {
 	rules           int
@@ -39,14 +43,21 @@ func (b *cssBudget) chargeRules(count int) error {
 }
 
 func (b *cssBudget) chargeDeclaration() error {
-	if b.declarations >= b.maxDeclarations {
+	return b.chargeDeclarations(1)
+}
+
+func (b *cssBudget) chargeDeclarations(count int) error {
+	if count <= 0 {
+		return nil
+	}
+	if b.declarations > b.maxDeclarations-count {
 		b.declarations = b.maxDeclarations + 1
 		return &Error{
 			Kind:    ErrTooManyCSSDeclarations,
 			Message: fmt.Sprintf("exceeded limit of %d CSS declarations", b.maxDeclarations),
 		}
 	}
-	b.declarations++
+	b.declarations += count
 	return nil
 }
 
@@ -415,21 +426,27 @@ type parsedDeclaration struct {
 	important bool
 }
 
+type validatedRule struct {
+	selectors []string
+	decls     []parsedDeclaration
+}
+
 // validateCSSStylesheet validates all rules, nested @-rules, and declarations
-// in css against budget and safe property-name rules. It returns a sanitized
-// stylesheet containing only top-level qualified rules with valid non-empty
-// declarations ready for go-premailer (excluding @-rules so original <style>
-// tags remain authoritative for @media/@supports/@font-face).
-func validateCSSStylesheet(css string, budget *cssBudget) (string, error) {
+// in css against budget, selector complexity, and safe property-name rules. It
+// returns a sanitized stylesheet and the parsed top-level rules ready for
+// expansion budgeting and inlining (excluding @-rules so original <style> tags
+// remain authoritative for @media/@supports/@font-face).
+func validateCSSStylesheet(css string, budget *cssBudget) (string, []validatedRule, error) {
 	if css == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	tokens := tokenizeCSS(css)
 	var sanitized strings.Builder
-	if err := validateRuleSequence(tokens, budget, 0, true, &sanitized); err != nil {
-		return "", err
+	var rules []validatedRule
+	if err := validateRuleSequence(tokens, budget, 0, true, &sanitized, &rules); err != nil {
+		return "", nil, err
 	}
-	return sanitized.String(), nil
+	return sanitized.String(), rules, nil
 }
 
 // validateInlineStyle validates every declaration inside an HTML style="..."
@@ -443,7 +460,7 @@ func validateInlineStyle(style string, budget *cssBudget) ([]parsedDeclaration, 
 	return validateDeclarationBlock(tokens, budget, 0)
 }
 
-func validateRuleSequence(tokens []cssToken, budget *cssBudget, depth int, emitTopLevel bool, out *strings.Builder) error {
+func validateRuleSequence(tokens []cssToken, budget *cssBudget, depth int, emitTopLevel bool, out *strings.Builder, rulesOut *[]validatedRule) error {
 	if depth > maxCSSAtRuleDepth {
 		return &Error{
 			Kind:    ErrInline,
@@ -535,13 +552,18 @@ func validateRuleSequence(tokens []cssToken, budget *cssBudget, depth int, emitT
 		}
 
 		if startsWithAtKeyword(prelude) {
-			if err := validateRuleSequence(block, budget, depth+1, false, nil); err != nil {
+			if err := validateRuleSequence(block, budget, depth+1, false, nil, nil); err != nil {
 				return err
 			}
 			continue
 		}
 
-		selectorCount := countSelectors(prelude)
+		sel := renderPrelude(prelude)
+		indivSelectors, err := validateAndSplitSelectors(prelude, sel)
+		if err != nil {
+			return err
+		}
+		selectorCount := max(countSelectors(prelude), len(indivSelectors))
 		if err := budget.chargeRules(selectorCount); err != nil {
 			return err
 		}
@@ -551,21 +573,32 @@ func validateRuleSequence(tokens []cssToken, budget *cssBudget, depth int, emitT
 			return err
 		}
 
-		if emitTopLevel && out != nil && len(decls) > 0 {
-			sel := renderPrelude(prelude)
-			if sel != "" {
-				out.WriteString(sel)
-				out.WriteString(" { ")
-				for _, d := range decls {
-					out.WriteString(d.property)
-					out.WriteString(": ")
-					out.WriteString(d.value)
-					if d.important {
-						out.WriteString(" !important")
-					}
-					out.WriteString("; ")
+		// Account for selector multiplication when one block applies across
+		// multiple comma-separated selectors.
+		if selectorCount > 1 && len(decls) > 0 {
+			if err := budget.chargeDeclarations((selectorCount - 1) * len(decls)); err != nil {
+				return err
+			}
+		}
+
+		if emitTopLevel && out != nil && len(decls) > 0 && sel != "" {
+			out.WriteString(sel)
+			out.WriteString(" { ")
+			for _, d := range decls {
+				out.WriteString(d.property)
+				out.WriteString(": ")
+				out.WriteString(d.value)
+				if d.important {
+					out.WriteString(" !important")
 				}
-				out.WriteString("}\n")
+				out.WriteString("; ")
+			}
+			out.WriteString("}\n")
+			if rulesOut != nil && len(indivSelectors) > 0 {
+				*rulesOut = append(*rulesOut, validatedRule{
+					selectors: indivSelectors,
+					decls:     decls,
+				})
 			}
 		}
 	}
@@ -637,7 +670,7 @@ func validateDeclarationBlock(tokens []cssToken, budget *cssBudget, depth int) (
 
 			// Nested @-rule or CSS nesting rule inside declaration block.
 			if startsWithAtKeyword(item) {
-				if err := validateRuleSequence(nestedBlock, budget, depth+1, false, nil); err != nil {
+				if err := validateRuleSequence(nestedBlock, budget, depth+1, false, nil, nil); err != nil {
 					return nil, err
 				}
 			} else {
@@ -870,6 +903,93 @@ func renderTokens(tokens []cssToken) string {
 		b.WriteString(t.raw)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// validateAndSplitSelectors splits a selector prelude in the same comma-delimited
+// manner as the underlying matcher and enforces per-selector byte length and
+// clause complexity bounds.
+func validateAndSplitSelectors(prelude []cssToken, rendered string) ([]string, error) {
+	if rendered == "" {
+		return nil, nil
+	}
+	parts := strings.Split(rendered, ",")
+	out := make([]string, 0, len(parts))
+	for _, rawPart := range parts {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		if len(part) > maxSelectorBytes {
+			return nil, &Error{
+				Kind:    ErrInline,
+				Message: fmt.Sprintf("CSS selector exceeded %d bytes", maxSelectorBytes),
+			}
+		}
+		if countSelectorClauses(part) > maxSelectorClauses {
+			return nil, &Error{
+				Kind:    ErrInline,
+				Message: fmt.Sprintf("CSS selector exceeded %d selector clauses", maxSelectorClauses),
+			}
+		}
+		out = append(out, part)
+	}
+	return out, nil
+}
+
+func countSelectorClauses(sel string) int {
+	clauses := 0
+	inSpace := false
+	inQuote := byte(0)
+	for i := 0; i < len(sel); i++ {
+		b := sel[i]
+		if inQuote != 0 {
+			if b == '\\' && i+1 < len(sel) {
+				i++
+				continue
+			}
+			if b == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if b == '"' || b == '\'' {
+			inQuote = b
+			inSpace = false
+			continue
+		}
+		if isCSSWhitespace(b) {
+			if !inSpace {
+				clauses++
+				inSpace = true
+			}
+			continue
+		}
+		inSpace = false
+		switch b {
+		case '>', '+', '~', '.', '#', '[', ':':
+			clauses++
+		}
+	}
+	return clauses
+}
+
+// worstCaseFormattedDeclBytes returns the upper-bound HTML-escaped byte length
+// of a declaration when serialized into an HTML style="..." attribute.
+func worstCaseFormattedDeclBytes(d parsedDeclaration) int {
+	// Property + ": " + escaped(value) + optional " !important" + "; ".
+	n := len(d.property) + 4
+	for i := range len(d.value) {
+		switch d.value[i] {
+		case '"', '\'', '&', '<', '>':
+			n += 5 // e.g. &#34;, &amp;, &lt;, &gt;
+		default:
+			n++
+		}
+	}
+	if d.important {
+		n += len(" !important")
+	}
+	return n
 }
 
 // formatStyleDeclarations formats parsed declarations according to minify.

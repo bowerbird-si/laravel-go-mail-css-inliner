@@ -25,10 +25,6 @@ var ErrNilEmail = errors.New("laravelmailcssinliner: nil email")
 // [Service.WrapTransport].
 var ErrNilTransport = errors.New("laravelmailcssinliner: nil mail transport")
 
-// ErrServiceNotRegistered reports that [From] found no registered [*Service] on
-// the context's Laravel application.
-var ErrServiceNotRegistered = errors.New("laravelmailcssinliner: package is not registered on this application")
-
 // Package installs mail CSS inlining in a Laravel for Go application.
 //
 // Its zero value installs default settings (empty CSS file list, remote
@@ -95,6 +91,9 @@ func NewService(cfg Config) (*Service, error) {
 }
 
 // From returns the [*Service] registered on ctx's Laravel application.
+//
+// Like [laravel.ServicesOf], From panics when ctx does not carry an
+// application scope or when [New] was not installed in laravel.Options.Packages.
 func From(ctx context.Context) *Service {
 	return laravel.ServicesOf[*Service](ctx)
 }
@@ -110,6 +109,10 @@ func (s *Service) Inliner() *mailcssinliner.Inliner {
 }
 
 // Close releases any held directory handles opened for AllowedLinkDirs.
+//
+// [laravel.App.Close] does not close package services automatically; call
+// From(ctx).Close() during application shutdown if AllowedLinkDirs is
+// configured and you want to release directory handles eagerly.
 func (s *Service) Close() error {
 	if s == nil || s.inliner == nil {
 		return nil
@@ -244,19 +247,22 @@ func Use(name string) *PendingMailer {
 }
 
 // Send renders mailable, inlines CSS using the application's registered
-// [*Service], and delivers it through the default mailer.
+// [*Service], and delivers it through the default mailer. It panics if ctx
+// does not carry an application scope with [New] installed.
 func Send(ctx context.Context, mailable mail.Mailable) error {
 	return (&PendingMailer{}).Send(ctx, mailable)
 }
 
 // Queue renders mailable, inlines CSS using the application's registered
-// [*Service], and enqueues the resulting email for background delivery.
+// [*Service], and enqueues the resulting email for background delivery. It
+// panics if ctx does not carry an application scope with [New] installed.
 func Queue(ctx context.Context, mailable mail.Mailable) error {
 	return (&PendingMailer{}).Queue(ctx, mailable)
 }
 
 // Render renders mailable and inlines CSS using the application's registered
-// [*Service] without sending it.
+// [*Service] without sending it. It panics if ctx does not carry an
+// application scope with [New] installed.
 func Render(ctx context.Context, mailable mail.Mailable) (*mail.Email, error) {
 	return (&PendingMailer{}).Render(ctx, mailable)
 }
@@ -329,12 +335,10 @@ func (p *PendingMailer) Delay(d time.Duration) *PendingMailer {
 }
 
 // Render builds, validates, and renders mailable through Laravel's mailer,
-// then inlines CSS into the rendered HTML body.
+// then inlines CSS into the rendered HTML body. When p was not created from a
+// [*Service], Render panics if ctx carries no application with [New] installed.
 func (p *PendingMailer) Render(ctx context.Context, mailable mail.Mailable) (*mail.Email, error) {
-	svc, err := p.resolveService(ctx)
-	if err != nil {
-		return nil, err
-	}
+	svc := p.resolveService(ctx)
 	email, err := p.baseMailer().Render(ctx, mailable)
 	if err != nil {
 		return nil, err
@@ -343,13 +347,12 @@ func (p *PendingMailer) Render(ctx context.Context, mailable mail.Mailable) (*ma
 }
 
 // Send renders mailable, inlines CSS into its HTML body, and delivers it
-// synchronously through the selected transport (or active mailtest fake).
+// synchronously through the selected transport (or active mailtest fake). When
+// p was not created from a [*Service], Send panics if ctx carries no
+// application with [New] installed.
 func (p *PendingMailer) Send(ctx context.Context, mailable mail.Mailable) error {
 	m := p.baseMailer()
-	svc, err := p.resolveService(ctx)
-	if err != nil {
-		return err
-	}
+	svc := p.resolveService(ctx)
 	email, err := m.Render(ctx, mailable)
 	if err != nil {
 		return err
@@ -363,13 +366,11 @@ func (p *PendingMailer) Send(ctx context.Context, mailable mail.Mailable) error 
 
 // Queue renders mailable, inlines CSS into its HTML body, and enqueues the
 // rendered email for background delivery (or records it in an active mailtest
-// fake).
+// fake). When p was not created from a [*Service], Queue panics if ctx carries
+// no application with [New] installed.
 func (p *PendingMailer) Queue(ctx context.Context, mailable mail.Mailable) error {
 	m := p.baseMailer()
-	svc, err := p.resolveService(ctx)
-	if err != nil {
-		return err
-	}
+	svc := p.resolveService(ctx)
 	email, err := m.Render(ctx, mailable)
 	if err != nil {
 		return err
@@ -388,15 +389,11 @@ func (p *PendingMailer) baseMailer() *mail.Mailer {
 	return new(mail.Mailer)
 }
 
-func (p *PendingMailer) resolveService(ctx context.Context) (*Service, error) {
+func (p *PendingMailer) resolveService(ctx context.Context) *Service {
 	if p != nil && p.service != nil {
-		return p.service, nil
+		return p.service
 	}
-	svc := From(ctx)
-	if svc == nil {
-		return nil, ErrServiceNotRegistered
-	}
-	return svc, nil
+	return From(ctx)
 }
 
 func cloneEmail(email *mail.Email) *mail.Email {

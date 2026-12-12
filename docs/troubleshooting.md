@@ -32,11 +32,11 @@ Diagnose and resolve common errors when configuring `laravel-go-mail-css-inliner
 - **Cause:** A file in `CSSFiles` does not exist, is a directory or non-regular file, or is not valid UTF-8; a directory in `AllowedLinkDirs` cannot be opened; `MAIL_CSS_INLINER_LINK_POLICY` is neither `reject` nor `ignore`; or a numeric bound is zero or negative.
 - **Fix:** Verify file paths and permissions relative to the application working directory and check `MAIL_CSS_INLINER_*` environment variables.
 
-## `ErrServiceNotRegistered`
+## Panic: application has no `*laravelmailcssinliner.Service`
 
-- **Symptom:** `laravelmailcssinliner.To(...).Send(ctx, m)` returns `laravelmailcssinliner.ErrServiceNotRegistered`.
-- **Cause:** `laravelmailcssinliner.New()` was not added to `laravel.Options.Packages` on the application attached to `ctx`.
-- **Fix:** Register `laravelmailcssinliner.New()` in `laravel.Options.Packages`, or construct a standalone `*laravelmailcssinliner.Service` with `laravelmailcssinliner.NewService(cfg)`.
+- **Symptom:** `laravelmailcssinliner.From(ctx)` or `laravelmailcssinliner.To(...).Send(ctx, m)` panics with `laravel: the application has no services of type *laravelmailcssinliner.Service`.
+- **Cause:** `laravelmailcssinliner.New()` was not added to `laravel.Options.Packages` on the application attached to `ctx`, or `ctx` does not carry an application scope.
+- **Fix:** Register `laravelmailcssinliner.New()` in `laravel.Options.Packages`, or construct a standalone `*laravelmailcssinliner.Service` with `laravelmailcssinliner.NewService(cfg)` and call methods on that service directly.
 
 ## `@media` rules do not appear in inline `style` attributes
 

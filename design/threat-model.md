@@ -42,8 +42,8 @@
     - Linear `O(n)` pre-scan rejecting `MaxElements` (default 10,000) and `MaxAttributesPerTag` (default 128) before HTML parsing runs.
     - Iterative HTML tree traversal enforcing `MaxNestingDepth` (default 128), `MaxElements`, and `MaxAttributesPerTag` on the parsed DOM.
     - `MaxCSSBytes` (default 1 MiB, including separator newlines) enforced cumulatively with bounded reads (`io.LimitReader`).
-    - `MaxCSSRules` (default 2,000), `MaxCSSDeclarations` (default 10,000), at-rule nesting depth (32), and combined element-declaration work cap (2,000,000) enforced before selector matching.
-    - `MaxOutputBytes` (default 4 MiB) enforced via a streaming `boundedWriter` passed to `html.Render`.
+    - `MaxCSSRules` (default 2,000), `MaxCSSDeclarations` (default 10,000, charging selector-declaration pairs), per-selector length (512 bytes) and clause complexity (24 clauses), at-rule nesting depth (32), and cumulative selector-element-declaration work cap (2,000,000) enforced before transformation.
+    - `MaxOutputBytes` (default 4 MiB) enforced before transformation via base byte counting and per-element escaped expansion projection, and again via a streaming `boundedWriter` passed to `html.Render`.
     - `MaxLinkTags` (default 32) limiting `<link rel="stylesheet">` tags per document.
   - Native Go fuzz targets (`fuzz_test.go`) exercise HTML inlining, CSS validation, and link path resolution on arbitrary inputs.
 
@@ -51,15 +51,16 @@
 
 - **Risk:** CSS property names containing CSS escapes (such as `\22` -> `"`) or malformed CSS could attempt to break out of double-quoted `style="..."` attributes during serialization and inject arbitrary HTML attributes.
 - **Mitigation:**
-  - Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, extra CSS, and existing inline `style` attributes is tokenized with CSS Syntax Level 3 escape decoding before inlining; unsafe decoded property names fail closed with `ErrUnsafeCSSPropertyName`.
+  - Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, extra CSS, and all existing inline `style` attributes (including duplicates before HTML5 canonicalization to a single `style` attribute) is tokenized with CSS Syntax Level 3 escape decoding before inlining; unsafe decoded property names fail closed with `ErrUnsafeCSSPropertyName`.
   - Modified `style` attributes are re-validated before serialization.
-  - After serialization, the output HTML is reparsed with `golang.org/x/net/html` to verify that inlining never introduced any HTML attribute other than `style`.
+  - After serialization, the output HTML is reparsed with `golang.org/x/net/html` to verify retained elements match 1-to-1, each element has at most one `style` attribute, and inlining never introduced any HTML attribute other than `style`.
   - This package does not sanitize untrusted HTML against pre-existing XSS (for example `<script>` tags or event handler attributes already in the input HTML). Applications interpolating untrusted HTML into emails must sanitize it before or after inlining.
 
 ### 5. Information disclosure in errors and logs
 
 - **Risk:** Error messages could leak filesystem paths, URL credentials, signed query parameters, or email content into logs.
 - **Mitigation:**
-  - Sentinel and typed errors report high-level causes without dumping email bodies or stylesheet contents.
+  - `Error.Error()` renders only the sentinel kind and package-controlled redacted message (never raw OS paths or raw loader error strings), while `Error.Unwrap()` preserves the underlying cause for programmatic inspection.
+  - Custom `StylesheetLoader` errors are normalized at the loader boundary so untrusted URLs, credentials, query strings, and fragments cannot leak through `Error.Error()`.
   - Untrusted `href` values included in diagnostics have query strings and fragments stripped, URL userinfo redacted, control characters replaced, and length truncated to 96 runes.
   - Synthetic addresses (`@example.test`) are used throughout all tests, fixtures, and documentation.

@@ -62,6 +62,9 @@ func (p LinkPolicy) String() string {
 // [WithAllowedLinkDir]. Callers that need custom resolution (such as in-memory
 // asset maps or an allowlisted fetcher) may implement StylesheetLoader and
 // attach it with [WithStylesheetLoader].
+//
+// Implementations must be safe for concurrent use because [Inliner.Inline] and
+// [Inliner.InlineWithCSS] may invoke Load from multiple goroutines at once.
 type StylesheetLoader interface {
 	// Load loads CSS text for href, enforcing a maximum response size of
 	// maxBytes. Return an error if href is rejected or cannot be loaded.

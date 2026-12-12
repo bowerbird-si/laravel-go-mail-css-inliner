@@ -15,7 +15,7 @@ var (
 	// ErrHTMLTooLarge reports that the input HTML exceeded [Options.MaxHTMLBytes].
 	ErrHTMLTooLarge = errors.New("mailcssinliner: html exceeds maximum size")
 	// ErrOutputTooLarge reports that the inlined HTML output exceeded [Options.MaxOutputBytes]
-	// or the combined element-declaration work budget.
+	// or the combined selector-element-declaration work budget.
 	ErrOutputTooLarge = errors.New("mailcssinliner: inlined html output exceeds maximum size")
 	// ErrCSSTooLarge reports that combined CSS exceeded [Options.MaxCSSBytes].
 	ErrCSSTooLarge = errors.New("mailcssinliner: css exceeds maximum size")
@@ -51,33 +51,35 @@ var (
 	ErrInline = errors.New("mailcssinliner: css inlining failed")
 )
 
-// Error wraps a sentinel error with safe diagnostic context. Error messages
-// never include email bodies, CSS contents, or URL credentials and query strings.
+// Error wraps a sentinel error with redacted, package-controlled diagnostic
+// context. Error.Error renders only Kind and Message (never Cause text) so
+// ordinary logging cannot disclose full filesystem paths, email bodies, CSS
+// contents, or URL credentials and query strings. Callers that need to inspect
+// the underlying cause programmatically can still match it through Unwrap with
+// errors.Is and errors.As.
 type Error struct {
 	// Kind is the sentinel error classifying the failure (matched via errors.Is).
 	Kind error
-	// Message provides a short, redacted explanation.
+	// Message provides a short, redacted explanation controlled by this package.
 	Message string
-	// Cause is the optional underlying error (such as an OS I/O error).
+	// Cause is the optional underlying error (such as an OS I/O error), exposed
+	// through Unwrap but omitted from Error.Error.
 	Cause error
 }
 
-// Error implements the error interface.
+// Error implements the error interface using only Kind and redacted Message.
 func (e *Error) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.Message != "" && e.Cause != nil {
-		return fmt.Sprintf("%s: %s: %v", e.Kind.Error(), e.Message, e.Cause)
-	}
-	if e.Message != "" {
+	if e.Kind != nil && e.Message != "" {
 		return fmt.Sprintf("%s: %s", e.Kind.Error(), e.Message)
-	}
-	if e.Cause != nil {
-		return fmt.Sprintf("%s: %v", e.Kind.Error(), e.Cause)
 	}
 	if e.Kind != nil {
 		return e.Kind.Error()
+	}
+	if e.Message != "" {
+		return e.Message
 	}
 	return ErrInline.Error()
 }

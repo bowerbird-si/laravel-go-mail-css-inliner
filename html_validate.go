@@ -32,13 +32,15 @@ type ignoredElementSnapshot struct {
 }
 
 type elementSignature struct {
+	node      *html.Node
 	namespace string
 	tag       string
-	attrs     map[string]struct{}
+	attrs     map[string]int
 }
 
 type htmlInspection struct {
 	doc               *html.Node
+	elements          []*html.Node
 	elementCount      int
 	stylesheetLinks   []stylesheetLinkNode
 	styleBlocks       []styleBlockNode
@@ -215,7 +217,9 @@ func findClosingTag(input string, start int, tagName string) int {
 
 // inspectHTML parses input with golang.org/x/net/html and walks the tree
 // iteratively to enforce element, attribute, and nesting-depth bounds while
-// collecting <link>, <style>, inline styles, and element signatures.
+// collecting <link>, <style>, all inline style attributes, and element
+// signatures. Duplicate style attributes on a single element are all collected
+// for validation, then canonicalized to the first attribute per HTML5 rules.
 func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 	if err := prescanHTMLSyntax(input, opts.MaxElements, opts.MaxAttributesPerTag); err != nil {
 		return nil, err
@@ -268,8 +272,9 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 				}
 			}
 
+			res.elements = append(res.elements, node)
 			tag := strings.ToLower(node.Data)
-			attrSet := make(map[string]struct{}, len(node.Attr))
+			attrCounts := make(map[string]int, len(node.Attr))
 			var (
 				relVal          string
 				hasRel          bool
@@ -277,15 +282,12 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 				hasHref         bool
 				styleVal        string
 				hasStyle        bool
+				dupStyleFound   bool
 				cssInlineIgnore bool
-				premailerIgnore bool
 				origPremailer   *string
-				mediaVal        string
-				hasMedia        bool
 			)
 			for _, a := range node.Attr {
 				key := strings.ToLower(a.Key)
-				attrSet[key] = struct{}{}
 				switch key {
 				case "rel":
 					if !hasRel {
@@ -298,9 +300,14 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 						hasHref = true
 					}
 				case "style":
+					// Record every style attribute value for validation so no
+					// duplicate attribute can bypass CSS property validation.
+					res.inlineStyles = append(res.inlineStyles, a.Val)
 					if !hasStyle {
 						styleVal = a.Val
 						hasStyle = true
+					} else {
+						dupStyleFound = true
 					}
 				case "data-css-inline":
 					if strings.EqualFold(strings.TrimSpace(a.Val), "ignore") {
@@ -311,30 +318,32 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 						v := a.Val
 						origPremailer = &v
 					}
-					if strings.EqualFold(strings.TrimSpace(a.Val), "ignore") {
-						premailerIgnore = true
-					}
-				case "media":
-					if !hasMedia {
-						mediaVal = a.Val
-						hasMedia = true
-					}
 				case "pr-el-id":
 					res.savedPremailerIDs = append(res.savedPremailerIDs, savedAttr{
 						node:  node,
 						value: a.Val,
 					})
 				}
+				if key != "style" || attrCounts["style"] == 0 {
+					attrCounts[key]++
+				}
+			}
+
+			// Canonicalize duplicate style attributes to the first occurrence
+			// (HTML5 §13.2.5.33) after all occurrences have been captured for
+			// validation above.
+			if dupStyleFound {
+				dedupStyleAttrs(node)
 			}
 
 			res.elementSignatures = append(res.elementSignatures, elementSignature{
+				node:      node,
 				namespace: node.Namespace,
 				tag:       tag,
-				attrs:     attrSet,
+				attrs:     attrCounts,
 			})
 
 			if hasStyle {
-				res.inlineStyles = append(res.inlineStyles, styleVal)
 				res.inlineStyleNodes[node] = styleVal
 			}
 
@@ -359,11 +368,12 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 			}
 
 			// Collect all HTML and SVG <style> blocks for unconditional CSS validation.
+			// Active HTML <style> blocks inline regardless of media or data-premailer
+			// attributes (matching PHP), honoring only data-css-inline="ignore".
 			if tag == "style" {
 				res.allStyleNodes[node] = struct{}{}
 				cssText := collectTextChildren(node)
-				mediaOK := !hasMedia || strings.TrimSpace(mediaVal) == "" || strings.EqualFold(strings.TrimSpace(mediaVal), "all")
-				active := node.Namespace == "" && !cssInlineIgnore && !premailerIgnore && mediaOK
+				active := node.Namespace == "" && !cssInlineIgnore
 				res.styleBlocks = append(res.styleBlocks, styleBlockNode{
 					node:          node,
 					css:           cssText,
@@ -386,6 +396,21 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 	return res, nil
 }
 
+func dedupStyleAttrs(node *html.Node) {
+	seen := false
+	dst := node.Attr[:0]
+	for _, a := range node.Attr {
+		if strings.EqualFold(a.Key, "style") {
+			if seen {
+				continue
+			}
+			seen = true
+		}
+		dst = append(dst, a)
+	}
+	node.Attr = dst
+}
+
 func collectTextChildren(n *html.Node) string {
 	var b strings.Builder
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -397,9 +422,10 @@ func collectTextChildren(n *html.Node) string {
 }
 
 // verifyInlinedOutput reparses the serialized HTML output and verifies that
-// every retained element matches an input element in document order and gained
-// no HTML attribute other than "style".
-func verifyInlinedOutput(outputHTML string, inputSignatures []elementSignature) error {
+// every retained element matches the exact non-removed input elements 1-to-1 in
+// document order, carries at most one style attribute, and gained no HTML
+// attribute other than style.
+func verifyInlinedOutput(outputHTML string, inputSignatures []elementSignature, removedNodes map[*html.Node]struct{}) error {
 	doc, err := html.Parse(strings.NewReader(outputHTML))
 	if err != nil {
 		return &Error{
@@ -409,16 +435,23 @@ func verifyInlinedOutput(outputHTML string, inputSignatures []elementSignature) 
 		}
 	}
 
-	outputSignatures := make([]elementSignature, 0, len(inputSignatures))
+	expected := make([]elementSignature, 0, len(inputSignatures))
+	for _, sig := range inputSignatures {
+		if _, removed := removedNodes[sig.node]; !removed {
+			expected = append(expected, sig)
+		}
+	}
+
+	outputSignatures := make([]elementSignature, 0, len(expected))
 	stack := []*html.Node{doc}
 	for len(stack) > 0 {
 		node := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 
 		if node.Type == html.ElementNode {
-			attrs := make(map[string]struct{}, len(node.Attr))
+			attrs := make(map[string]int, len(node.Attr))
 			for _, a := range node.Attr {
-				attrs[strings.ToLower(a.Key)] = struct{}{}
+				attrs[strings.ToLower(a.Key)]++
 			}
 			outputSignatures = append(outputSignatures, elementSignature{
 				namespace: node.Namespace,
@@ -431,50 +464,61 @@ func verifyInlinedOutput(outputHTML string, inputSignatures []elementSignature) 
 		}
 	}
 
-	inIdx := 0
-	for _, outSig := range outputSignatures {
-		for inIdx < len(inputSignatures) &&
-			(inputSignatures[inIdx].namespace != outSig.namespace || inputSignatures[inIdx].tag != outSig.tag) &&
-			inputSignatures[inIdx].namespace == "" &&
-			(inputSignatures[inIdx].tag == "style" || inputSignatures[inIdx].tag == "link") {
-			inIdx++
+	if len(outputSignatures) != len(expected) {
+		return &Error{
+			Kind:    ErrInline,
+			Message: "CSS inlining altered HTML element structure unexpectedly",
 		}
-		if inIdx >= len(inputSignatures) {
-			return &Error{
-				Kind:    ErrInline,
-				Message: "CSS inlining altered HTML element structure unexpectedly",
-			}
-		}
-		inSig := inputSignatures[inIdx]
+	}
+
+	for i, outSig := range outputSignatures {
+		inSig := expected[i]
 		if outSig.namespace != inSig.namespace || outSig.tag != inSig.tag {
 			return &Error{
 				Kind:    ErrInline,
 				Message: "CSS inlining altered HTML element tag unexpectedly",
 			}
 		}
-		for attr := range outSig.attrs {
-			if attr != "style" {
-				if _, existed := inSig.attrs[attr]; !existed {
-					return &Error{
-						Kind:    ErrInline,
-						Message: "CSS inlining introduced an unexpected HTML attribute",
-					}
-				}
-			}
-		}
-		inIdx++
-	}
-
-	for _, leftover := range inputSignatures[inIdx:] {
-		if leftover.namespace != "" || (leftover.tag != "style" && leftover.tag != "link") {
+		if outSig.attrs["style"] > 1 {
 			return &Error{
 				Kind:    ErrInline,
-				Message: "CSS inlining altered HTML element structure unexpectedly",
+				Message: "CSS inlining produced duplicate style attributes",
+			}
+		}
+		for attr, count := range outSig.attrs {
+			if attr == "style" {
+				continue
+			}
+			if count > inSig.attrs[attr] {
+				return &Error{
+					Kind:    ErrInline,
+					Message: "CSS inlining introduced an unexpected HTML attribute",
+				}
 			}
 		}
 	}
 
 	return nil
+}
+
+// countingWriter counts rendered bytes without allocating a buffer and aborts
+// as soon as limit is exceeded.
+type countingWriter struct {
+	written  int
+	limit    int
+	exceeded bool
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	if len(p) > w.limit-w.written {
+		w.exceeded = true
+		return 0, &Error{
+			Kind:    ErrOutputTooLarge,
+			Message: fmt.Sprintf("inlined HTML exceeded %d bytes", w.limit),
+		}
+	}
+	w.written += len(p)
+	return len(p), nil
 }
 
 // boundedWriter enforces a hard output byte limit during html.Render.
