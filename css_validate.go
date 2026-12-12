@@ -758,6 +758,12 @@ func validateSingleDeclaration(item []cssToken, budget *cssBudget) (*parsedDecla
 	}
 
 	propName := propTokens[0].decoded
+	// CSS property names (other than custom properties "--*") are ASCII
+	// case-insensitive. Canonicalize to lowercase so pre-transform output
+	// budgeting and go-premailer use identical property keys.
+	if !strings.HasPrefix(propName, "--") {
+		propName = strings.ToLower(propName)
+	}
 	if err := budget.chargeDeclaration(); err != nil {
 		return nil, err
 	}
@@ -931,7 +937,17 @@ func validateAndSplitSelectors(prelude []cssToken, rendered string) ([]string, e
 				Message: fmt.Sprintf("CSS selector exceeded %d selector clauses", maxSelectorClauses),
 			}
 		}
+		// Reject selectors targeting go-premailer's internal element marker
+		// attribute so untrusted CSS cannot match transient markers added
+		// during transformation.
+		if strings.Contains(strings.ToLower(part), "pr-el-id") {
+			return nil, &Error{
+				Kind:    ErrInline,
+				Message: "CSS selector references reserved internal attribute",
+			}
+		}
 		out = append(out, part)
+
 	}
 	return out, nil
 }

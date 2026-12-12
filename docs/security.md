@@ -21,7 +21,8 @@ The inliner operates strictly on an in-memory parsed HTML tree and pre-validated
 
 ### CSS property-name validation and post-inlining verification
 
-- Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, per-call `extraCSS`, and all existing inline `style` attributes (including duplicate attributes before HTML5 canonicalization) is tokenized with CSS Syntax Level 3 escape decoding before inlining. Decoded property names containing `"`, `'`, `<`, `>`, `&`, `=`, `;`, `:`, `\`, `/`, backticks, brackets, whitespace, control characters, or replacement characters (`\0` / invalid surrogates) fail closed with `mailcssinliner.ErrUnsafeCSSPropertyName`.
+- Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, per-call `extraCSS`, and every retained inline `style` attribute (after `golang.org/x/net/html` HTML5 tokenization discards subsequent duplicate attributes) is tokenized with CSS Syntax Level 3 escape decoding before inlining. Decoded property names containing `"`, `'`, `<`, `>`, `&`, `=`, `;`, `:`, `\`, `/`, backticks, brackets, whitespace, control characters, or replacement characters (`\0` / invalid surrogates) fail closed with `mailcssinliner.ErrUnsafeCSSPropertyName`.
+
 - Modified `style` attributes are re-validated before serialization.
 - Before selector expansion runs, a pre-transform projection checks base output size, selector length and clause complexity, cumulative selector-element-declaration applications, and projected escaped output bytes against `MaxOutputBytes`.
 - After rendering HTML through a streaming `boundedWriter`, the serialized HTML is reparsed with `golang.org/x/net/html` to confirm retained elements match 1-to-1, each element carries at most one `style` attribute, and inlining never introduced any HTML attribute other than `style`.

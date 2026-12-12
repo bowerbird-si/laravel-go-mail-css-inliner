@@ -596,6 +596,48 @@ func TestSelectorMultiplierAndComplexityAndPreTransformExpansionBounds(t *testin
 			t.Fatalf("expected style applied: %s", out)
 		}
 	})
+
+	t.Run("rejects-selector-targeting-internal-marker", func(t *testing.T) {
+		inliner, err := mailcssinliner.New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = inliner.Inline(`<html><head><style>[PR-EL-ID] { color: red; }</style></head><body><p>Hi</p></body></html>`)
+		if !errors.Is(err, mailcssinliner.ErrInline) {
+			t.Fatalf("expected ErrInline for reserved marker selector, got %v", err)
+		}
+	})
+
+	t.Run("protocol-relative-href-with-scheme-in-path-redacts-userinfo", func(t *testing.T) {
+		inliner, err := mailcssinliner.New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		_, err = inliner.Inline(`<html><head><link rel="stylesheet" href="//alice:topsecret@cdn.example.test/proxy://foo/mail.css?tok=private"></head><body><p>Hi</p></body></html>`)
+		if !errors.Is(err, mailcssinliner.ErrRemoteStylesheetDisabled) {
+			t.Fatalf("expected ErrRemoteStylesheetDisabled, got %v", err)
+		}
+		msg := err.Error()
+		for _, secret := range []string{"alice", "topsecret", "private"} {
+			if strings.Contains(msg, secret) {
+				t.Fatalf("error message leaked %q: %s", secret, msg)
+			}
+		}
+	})
+
+	t.Run("mixed-case-property-names-canonicalized", func(t *testing.T) {
+		inliner, err := mailcssinliner.New(mailcssinliner.WithMaxOutputBytes(200))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		out, err := inliner.Inline(`<html><head><style>p { COLOR: red; color: blue; }</style></head><body><p>Hi</p></body></html>`)
+		if err != nil {
+			t.Fatalf("Inline: %v", err)
+		}
+		if !strings.Contains(out, "color: blue") {
+			t.Fatalf("expected canonicalized lowercase color: blue, got: %s", out)
+		}
+	})
 }
 
 func TestPreservesPreexistingMarkerAttribute(t *testing.T) {

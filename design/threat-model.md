@@ -51,7 +51,8 @@
 
 - **Risk:** CSS property names containing CSS escapes (such as `\22` -> `"`) or malformed CSS could attempt to break out of double-quoted `style="..."` attributes during serialization and inject arbitrary HTML attributes.
 - **Mitigation:**
-  - Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, extra CSS, and all existing inline `style` attributes (including duplicates before HTML5 canonicalization to a single `style` attribute) is tokenized with CSS Syntax Level 3 escape decoding before inlining; unsafe decoded property names fail closed with `ErrUnsafeCSSPropertyName`.
+  - Every CSS declaration across `<style>` blocks (HTML and SVG), configured CSS files, `<link>` stylesheets, extra CSS, and every retained inline `style` attribute (after `golang.org/x/net/html` HTML5 tokenization retains only the first occurrence of duplicate attributes) is tokenized with CSS Syntax Level 3 escape decoding before inlining; unsafe decoded property names fail closed with `ErrUnsafeCSSPropertyName`.
+
   - Modified `style` attributes are re-validated before serialization.
   - After serialization, the output HTML is reparsed with `golang.org/x/net/html` to verify retained elements match 1-to-1, each element has at most one `style` attribute, and inlining never introduced any HTML attribute other than `style`.
   - This package does not sanitize untrusted HTML against pre-existing XSS (for example `<script>` tags or event handler attributes already in the input HTML). Applications interpolating untrusted HTML into emails must sanitize it before or after inlining.

@@ -294,7 +294,7 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 		// Measure base serialized size and bound selector-element-declaration
 		// work and projected style expansion BEFORE invoking go-premailer so
 		// Transform() cannot allocate an unbounded intermediate HTML string.
-		if err := checkExpansionBudget(inspected, allRules, opts); err != nil {
+		if err := checkExpansionBudget(inspected, allRules, budget.declarations, opts); err != nil {
 			return "", err
 		}
 		if err := applyPremailer(inspected, sanitizedStyleCSS.String(), sanitizedExternalCSS, inlineImportant, opts); err != nil {
@@ -334,26 +334,22 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 // checkExpansionBudget measures the exact base rendered byte count (without
 // buffering) and projects selector-element-declaration applications and output
 // growth before go-premailer runs.
-func checkExpansionBudget(inspected *htmlInspection, rules []validatedRule, opts Options) error {
-	// Measure base serialized byte length (zero-allocation counter). When
-	// class or id attributes will be stripped, allow for their removal so
-	// stripping cannot trigger false positives while still bounding output
-	// before go-premailer runs.
-	strippedAttrBytes := 0
-	if !opts.KeepClasses || !opts.KeepIDs {
-		for _, el := range inspected.elements {
-			if el.Parent == nil {
-				continue
-			}
-			for _, a := range el.Attr {
-				key := strings.ToLower(a.Key)
-				if (!opts.KeepClasses && key == "class") || (!opts.KeepIDs && key == "id") {
-					strippedAttrBytes += len(a.Key) + len(a.Val) + 4
-				}
-			}
+func checkExpansionBudget(inspected *htmlInspection, rules []validatedRule, chargedDeclarations int, opts Options) error {
+	// Conservative match-independent work cap: bound elementCount *
+	// chargedDeclarations (where chargedDeclarations already charges
+	// selectorCount * len(decls) per rule) before any selector matching or
+	// go-premailer attribute mutation runs.
+	if inspected.elementCount > 0 && chargedDeclarations > maxElementDeclarationWork/inspected.elementCount {
+		return &Error{
+			Kind:    ErrOutputTooLarge,
+			Message: "selector, element, and CSS declaration workload exceeded safe bound",
 		}
 	}
-	cw := &countingWriter{limit: opts.MaxOutputBytes + strippedAttrBytes}
+
+	// Measure base serialized byte length directly without deducting class or
+	// id attributes because go-premailer's intermediate serialization retains
+	// IDs and unmatched elements' classes until post-processing.
+	cw := &countingWriter{limit: opts.MaxOutputBytes}
 	if err := html.Render(cw, inspected.doc); err != nil {
 		if cw.exceeded {
 			return &Error{
@@ -367,7 +363,7 @@ func checkExpansionBudget(inspected *htmlInspection, rules []validatedRule, opts
 			Cause:   err,
 		}
 	}
-	baseBytes := max(cw.written-strippedAttrBytes, 0)
+	baseBytes := cw.written
 
 	projectedOutput := baseBytes
 	totalApplications := 0
@@ -402,8 +398,10 @@ func checkExpansionBudget(inspected *htmlInspection, rules []validatedRule, opts
 					}
 				}
 				for _, d := range rule.decls {
-					key := strings.ToLower(d.property)
+					// Use exact canonicalized property name key matching go-premailer.
+					key := d.property
 					dLen := worstCaseFormattedDeclBytes(d)
+
 					if prev := propMap[key]; dLen > prev {
 						projectedOutput += dLen - prev
 						propMap[key] = dLen

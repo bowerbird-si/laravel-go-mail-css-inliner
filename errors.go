@@ -121,28 +121,13 @@ func sanitizeHref(href string) string {
 		trimmed = trimmed[:idx]
 	}
 
+	// Check protocol-relative // first and require a valid RFC 3986 scheme
+	// before :// so a literal "://" inside a path cannot mask authority userinfo.
 	redacted := trimmed
-	if schemeEnd := strings.Index(trimmed, "://"); schemeEnd >= 0 {
-		after := trimmed[schemeEnd+3:]
-		authority := after
-		rest := ""
-		if slash := strings.IndexByte(after, '/'); slash >= 0 {
-			authority = after[:slash]
-			rest = after[slash:]
-		}
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			redacted = trimmed[:schemeEnd+3] + "[redacted]@" + authority[at+1:] + rest
-		}
-	} else if after, ok := strings.CutPrefix(trimmed, "//"); ok {
-		authority := after
-		rest := ""
-		if slash := strings.IndexByte(after, '/'); slash >= 0 {
-			authority = after[:slash]
-			rest = after[slash:]
-		}
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			redacted = "//[redacted]@" + authority[at+1:] + rest
-		}
+	if after, ok := strings.CutPrefix(trimmed, "//"); ok {
+		redacted = "//" + redactAuthorityUserinfo(after)
+	} else if schemeEnd := strings.Index(trimmed, "://"); schemeEnd > 0 && isValidScheme(trimmed[:schemeEnd]) {
+		redacted = trimmed[:schemeEnd+3] + redactAuthorityUserinfo(trimmed[schemeEnd+3:])
 	}
 
 	var out strings.Builder
@@ -164,4 +149,38 @@ func sanitizeHref(href string) string {
 		out.WriteString("...")
 	}
 	return out.String()
+}
+
+func redactAuthorityUserinfo(rest string) string {
+	slash := strings.IndexByte(rest, '/')
+	authority := rest
+	pathPart := ""
+	if slash >= 0 {
+		authority = rest[:slash]
+		pathPart = rest[slash:]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		return "[redacted]@" + authority[at+1:] + pathPart
+	}
+
+	return rest
+}
+
+func isValidScheme(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if i == 0 {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+				return false
+			}
+			continue
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
