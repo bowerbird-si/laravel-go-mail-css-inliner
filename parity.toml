@@ -1,0 +1,252 @@
+# The PHP parity contract for this port. Format: the kit's parity/README.md.
+# Validate with `scripts/kit parity validate`; the README's parity table is generated from it.
+schema = 1
+
+[upstream]
+package = "fedeisas/laravel-mail-css-inliner"
+version = "6.0.0"
+commit = "5282b0ea8a44832c7aaa711426b0bf990384ba58"     # the full commit SHA of that release
+license = "MIT"
+url = "https://github.com/fedeisas/laravel-mail-css-inliner"
+
+[fixtures]
+# The fixtures come from their owner, another port of the same package. `scripts/kit parity sync`
+# copies them into `path` and copies the owner's count here; the owner's ability ids are shared.
+count = 41
+source = "github.com/bowerbird-si/laravel-rust-mail-css-inliner@d9ef2cc5e65b6f4540a197cb552a9a8fb6f632ca:conformance/fixtures"
+path = "testdata/conformance"
+
+[parity]
+level = "partial"
+verified = 2026-12-12
+
+# The ability rows come from the owner: `scripts/kit parity sync` adds them as planned rows. Set each
+# row's status and tests for this port; the ids stay the owner's.
+
+[[ability]]
+id = "inliner.style_tags"
+upstream = "CssInlinerPlugin::processHtmlTextPart (<style> blocks)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.multiple_style_blocks"
+upstream = "Multiple <style> blocks in <head> and <body>"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.configured_css_files"
+upstream = "CssInlinerPlugin::__construct(array $filesToInline)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.link_stylesheet_single"
+upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (single <link rel=\"stylesheet\">)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.link_stylesheet_multiple"
+upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (multiple <link rel=\"stylesheet\">)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.link_non_stylesheet_preserved"
+upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (non-stylesheet <link> preserved)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.link_mixed_types"
+upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (mixed stylesheet and non-stylesheet <link>)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.link_rel_case_exact"
+upstream = "CssInlinerPlugin::extractCssFilesFromMailBody (exact lowercase rel=\"stylesheet\" match)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.link_path_restriction"
+upstream = "CssInlinerPlugin::loadCssFromFiles on <link href> local paths"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.link_remote_stylesheet"
+upstream = "CssInlinerPlugin::loadCssFromFiles on remote <link href> URLs"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.media_queries_preserved"
+upstream = "CssToInlineStyles::convert (@media rules preserved in <style>)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.specificity_and_cascade"
+upstream = "CssToInlineStyles::convert (selector specificity and cascade order)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.existing_inline_styles"
+upstream = "CssToInlineStyles::convert (merge and preserve existing style attributes)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "inliner.important_specificity"
+upstream = "CssToInlineStyles::convert (!important overrides specificity and inline !important wins)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.important_vs_inline"
+upstream = "CssToInlineStyles::convert (stylesheet !important vs normal inline style)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.pseudo_classes"
+upstream = "CssToInlineStyles::convert (dynamic pseudo-classes skipped, structural matched)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.css_precedence"
+upstream = "Precedence across <style>, configured css-files, <link> tags, and inline styles"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.shorthand_and_fonts"
+upstream = "CssToInlineStyles::convert (shorthand properties and quoted font families)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.charset_and_utf8"
+upstream = "UTF-8 text, HTML entities, comments, and MSO conditional comments preserved"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.no_css_passthrough"
+upstream = "HTML with no CSS rules or empty <style> passes through cleanly"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.empty_html"
+upstream = "Empty HTML input passed to CssInlinerPlugin"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.html_fragment"
+upstream = "HTML fragments without outer <html>/<body> wrappers"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.malformed_css"
+upstream = "Malformed CSS declarations ignored while valid rules still inline"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.html_serialization"
+upstream = "DOMDocument HTML serialization (doctype, attribute order, declaration whitespace)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.custom_converter"
+upstream = "CssInlinerPlugin::__construct($filesToInline, ?CssToInlineStyles $converter)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "inliner.ignore_attribute"
+upstream = "HTML <style data-css-inline=\"ignore\"> blocks"
+status = "planned"
+core = false
+
+[[ability]]
+id = "mail.html_body"
+upstream = "CssInlinerPlugin::handleSymfonyEmail (HTML body)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "mail.plain_text_unmodified"
+upstream = "CssInlinerPlugin::processPart (text/plain unmodified)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "mail.multipart_alternative"
+upstream = "CssInlinerPlugin::processPart (AlternativePart HTML + plain text)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "mail.attachments_preserved"
+upstream = "CssInlinerPlugin::processPart (MixedPart attachments and inline images preserved)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "mail.empty_body"
+upstream = "CssInlinerPlugin::handleSymfonyEmail (null body no-op)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "mail.charset_preserved"
+upstream = "CssInlinerPlugin::processHtmlTextPart (TextPart Content-Type charset)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "laravel.config.css_files"
+upstream = "config('css-inliner.css-files') (default [])"
+status = "planned"
+core = true
+
+[[ability]]
+id = "laravel.service_provider"
+upstream = "LaravelMailCssInlinerServiceProvider::register"
+status = "planned"
+core = true
+
+[[ability]]
+id = "laravel.provider_autodiscovery"
+upstream = "composer.json extra.laravel.providers auto-discovery"
+status = "planned"
+core = false
+
+[[ability]]
+id = "laravel.config_publish"
+upstream = "LaravelMailCssInlinerServiceProvider::boot (vendor:publish config/css-inliner.php)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "laravel.event.message_sending"
+upstream = "Event::listen(MessageSending::class, CssInlinerPlugin::class)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "laravel.event.symfony_message"
+upstream = "CssInlinerPlugin::handleSymfonyEvent(MessageEvent $event)"
+status = "planned"
+core = false
