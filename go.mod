@@ -11,7 +11,7 @@ require (
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/andybalholm/cascadia v1.3.5
 	github.com/vanng822/go-premailer v1.39.0
-	go.laravel.com v0.3.0
+	go.laravel.com v0.4.0
 	golang.org/x/net v0.65.0
 )
 
