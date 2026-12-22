@@ -11,7 +11,7 @@ Map every class, configuration key, and behaviour of `fedeisas/laravel-mail-css-
 | `php artisan vendor:publish` | `laravelmailcssinliner.Config` | Typed Go struct and env vars replace published PHP files |
 | `new CssInlinerPlugin($files)` | `mailcssinliner.FromCSSFiles(paths...)` / `mailcssinliner.New(...)` | Framework-free core package |
 | `new CssInlinerPlugin($files, $converter)` | `mailcssinliner.New(opts...)` + `WithStylesheetLoader` | Functional options and custom loader |
-| `Event::listen(MessageSending::class, ...)` | `laravelmailcssinliner.To(...).Send/Queue/Render` or `WrapTransport` | Explicit helpers while `go.laravel.com` 0.3 has no pre-send mail event |
+| `Event::listen(MessageSending::class, ...)` | `laravelmailcssinliner.To(...).Send/Queue/Render` or `WrapTransport` | Explicit helpers while `go.laravel.com` v0.5.0 has no pre-send mail event |
 | `CssInlinerPlugin::handleSymfonyEvent(MessageEvent)` | Not applicable | Laravel for Go uses `go.laravel.com/mail`, not Symfony Mailer |
 | `<style>` blocks in HTML | Inlined and kept by default (`KeepStyleTags: true`) | `@media` rules remain in `<style>` and are not inlined |
 | `<link rel="stylesheet" href="...">` | Opt-in via `AllowedLinkDirs` or `StylesheetLoader` | Exact lowercase `rel="stylesheet"` match; stripped after inlining |
@@ -100,7 +100,7 @@ Every `diverged` row in [`parity.toml`](../parity.toml) is listed below with wha
     Configuration uses `laravelmailcssinliner.Config`, environment variables, and `laravelmailcssinliner.New(...)` callbacks instead of `vendor:publish`.
 
 12. **Explicit mail helpers (`laravel.event.message_sending`):**
-    `go.laravel.com` 0.3 has no `MessageSending` event or built-in transport hook, so deliver with `laravelmailcssinliner.To(...).Send/Queue/Render`, `InlineEmail`, `InlineMessage`, or `WrapTransport`.
+    `go.laravel.com` v0.5.0 has no `MessageSending` event or built-in transport hook, so deliver with `laravelmailcssinliner.To(...).Send/Queue/Render`, `InlineEmail`, `InlineMessage`, or `WrapTransport`.
 
 13. **No Symfony Mailer events (`laravel.event.symfony_message`):**
     Laravel for Go uses `go.laravel.com/mail` rather than Symfony Mailer.

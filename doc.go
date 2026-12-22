@@ -2,7 +2,7 @@
 // inline CSS from style blocks and stylesheets into HTML emails for Laravel for Go.
 //
 // This root package is framework-free and has no dependency on go.laravel.com.
-// For Laravel for Go 0.3 integration (package registration, environment
+// For Laravel for Go v0.5.0 integration (package registration, environment
 // configuration, fluent mailer helpers, and transport wrapping), see subpackage
 // laravelmailcssinliner.
 //

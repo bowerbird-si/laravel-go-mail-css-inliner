@@ -223,7 +223,7 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 // body, and delivers or queues the resulting [*mail.Email] through Laravel for
 // Go's mailer.
 //
-// Because go.laravel.com 0.3 does not expose a pre-send mail event equivalent
+// Because go.laravel.com v0.5.0 does not expose a pre-send mail event equivalent
 // to PHP's MessageSending, PendingMailer is the primary way to send or queue
 // CSS-inlined emails while preserving views, plain-text alternatives,
 // attachments, inline CID images, transport options, and mailtest fakes.

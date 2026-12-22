@@ -1,11 +1,11 @@
 # Getting started
 
-Install `laravel-go-mail-css-inliner`, inline an HTML email with the core package, and wire the adapter into a Laravel for Go 0.3 application.
+Install `laravel-go-mail-css-inliner`, inline an HTML email with the core package, and wire the adapter into a Laravel for Go v0.5.0 application.
 
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Laravel for Go (`go.laravel.com`) 0.3 when using the `laravelmailcssinliner` adapter package. The root `mailcssinliner` package has no framework dependency.
+- Laravel for Go (`go.laravel.com`) v0.5.0 when using the `laravelmailcssinliner` adapter package. The root `mailcssinliner` package has no framework dependency.
 
 ## Installation
 
@@ -62,7 +62,7 @@ func main() {
 
 `<style>` blocks stay in the output so `@media` queries remain active in supporting email clients, while matching non-media rules are written into inline `style="..."` attributes.
 
-## Register in Laravel for Go 0.3
+## Register in Laravel for Go v0.5.0
 
 Add `laravelmailcssinliner.New(...)` to `laravel.Options.Packages`:
 

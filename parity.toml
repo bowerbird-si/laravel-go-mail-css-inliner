@@ -416,7 +416,7 @@ id = "laravel.event.message_sending"
 upstream = "Event::listen(MessageSending::class, CssInlinerPlugin::class)"
 status = "diverged"
 core = true
-reason = "go.laravel.com 0.3 does not expose a pre-send mail event or built-in transport hook; the adapter provides explicit PendingMailer helpers (To, Use, Send, Queue, Render), InlineEmail, InlineMessage, and WrapTransport instead."
+reason = "go.laravel.com v0.5.0 does not expose a pre-send mail event or built-in transport hook; the adapter provides explicit PendingMailer helpers (To, Use, Send, Queue, Render), InlineEmail, InlineMessage, and WrapTransport instead."
 tests = [
   "laravelmailcssinliner/adapter_test.go::TestViewMailableRenderSendAndTransportOptionsPreserved",
   "laravelmailcssinliner/adapter_test.go::TestQueuedMailInlinedBeforeQueueing",

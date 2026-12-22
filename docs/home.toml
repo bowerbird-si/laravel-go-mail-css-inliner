@@ -1,5 +1,5 @@
 tagline = "Go port of fedeisas/laravel-mail-css-inliner: inline CSS into HTML emails for Laravel for Go."
-lead = "Inline CSS from style blocks, configured CSS files, and opt-in allowlisted stylesheet links into HTML email style attributes while keeping media queries intact. Ships a framework-free core package with CSS property-name validation, os.Root link containment, and disabled remote fetches by default, plus a Laravel for Go 0.3 adapter tested against 41 PHP fixtures."
+lead = "Inline CSS from style blocks, configured CSS files, and opt-in allowlisted stylesheet links into HTML email style attributes while keeping media queries intact. Ships a framework-free core package with CSS property-name validation, os.Root link containment, and disabled remote fetches by default, plus a Laravel for Go v0.5.0 adapter tested against 41 PHP fixtures."
 install = "go get github.com/bowerbird-si/laravel-go-mail-css-inliner"
 
 [[feature]]
@@ -7,7 +7,7 @@ title = "Inline style blocks and CSS files"
 text = "Turns rules from `<style>` blocks, configured CSS files, and allowlisted `<link rel=\"stylesheet\">` tags into inline `style` attributes while preserving `<style>` blocks and `@media` queries."
 
 [[feature]]
-title = "Laravel for Go 0.3 adapter"
+title = "Laravel for Go v0.5.0 adapter"
 text = "`laravelmailcssinliner.New()` installs `Config` and `*Service`, with fluent `To`, `Use`, `Send`, `Queue`, and `Render` helpers plus `WrapTransport` for custom mail transports."
 
 [[feature]]

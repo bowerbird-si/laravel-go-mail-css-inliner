@@ -24,7 +24,7 @@ type OrderShipped struct {
 	OrderID int
 }
 
-func (m OrderShipped) Build() mail.Message {
+func (m OrderShipped) Build(context.Context) mail.Message {
 	return mail.Message{
 		Subject: "Your order has shipped",
 		View:    "mails.order-shipped",

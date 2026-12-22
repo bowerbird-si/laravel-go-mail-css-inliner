@@ -2,7 +2,7 @@
 
 Go port of [`fedeisas/laravel-mail-css-inliner`](https://github.com/fedeisas/laravel-mail-css-inliner): inline CSS from style blocks and stylesheets into HTML emails for Laravel for Go.
 
-The package parses `<style>` blocks, configured CSS files, and opt-in allowlisted `<link rel="stylesheet">` tags, then writes matching declarations into HTML `style` attributes while keeping `@media` rules intact. Use `laravelmailcssinliner` with Laravel for Go 0.3, or import the root `mailcssinliner` package directly without a framework.
+The package parses `<style>` blocks, configured CSS files, and opt-in allowlisted `<link rel="stylesheet">` tags, then writes matching declarations into HTML `style` attributes while keeping `@media` rules intact. Use `laravelmailcssinliner` with Laravel for Go v0.5.0, or import the root `mailcssinliner` package directly without a framework.
 
 | If you want to... | Read |
 | --- | --- |
