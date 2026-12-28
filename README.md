@@ -6,7 +6,7 @@
 
 Go port of [`fedeisas/laravel-mail-css-inliner`](https://github.com/fedeisas/laravel-mail-css-inliner): inline CSS from style blocks and stylesheets into HTML emails for Laravel for Go.
 
-It turns rules from `<style>` blocks, configured CSS files, and opt-in allowlisted `<link rel="stylesheet">` tags into inline `style` attributes while keeping `<style>` blocks and `@media` queries intact. Use `laravelmailcssinliner` with Laravel for Go v0.5.0, or import the framework-free root `mailcssinliner` package directly without a framework.
+It turns rules from `<style>` blocks, configured CSS files, and opt-in allowlisted `<link rel="stylesheet">` tags into inline `style` attributes while keeping `<style>` blocks and `@media` queries intact. Use `laravelmailcssinliner` with Laravel for Go v0.7.0, or import the framework-free root `mailcssinliner` package directly without a framework.
 
 ## Quick start
 
@@ -64,7 +64,7 @@ func Example() {
 }
 ```
 
-Register the adapter in a Laravel for Go v0.5.0 application ([`laravelmailcssinliner/example_test.go`](laravelmailcssinliner/example_test.go)):
+Register the adapter in a Laravel for Go v0.7.0 application ([`laravelmailcssinliner/example_test.go`](laravelmailcssinliner/example_test.go)):
 
 ```go
 package laravelmailcssinliner_test
@@ -149,7 +149,7 @@ Every deliberate difference recorded as `diverged` in [`parity.toml`](parity.tom
 - **UTF-8 mail bodies (`mail.charset_preserved`):** Laravel for Go represents email HTML and plain-text bodies as UTF-8 strings rather than arbitrary MIME text-part charsets.
 - **Explicit package registration (`laravel.provider_autodiscovery`):** PHP auto-discovers the service provider via Composer; Laravel for Go registers `laravelmailcssinliner.New()` explicitly in `laravel.Options.Packages`.
 - **Typed configuration (`laravel.config_publish`):** Laravel for Go configures packages through typed `Config` structs, environment variables, and `laravelmailcssinliner.New(...)` callbacks instead of published PHP config files.
-- **Explicit mail helpers (`laravel.event.message_sending`):** `go.laravel.com` v0.5.0 does not expose a pre-send mail event or built-in transport hook, so the adapter offers explicit `PendingMailer` helpers (`To`, `Use`, `Send`, `Queue`, `Render`), `InlineEmail`, `InlineMessage`, and `WrapTransport`.
+- **Explicit mail helpers (`laravel.event.message_sending`):** `go.laravel.com` v0.7.0 does not expose a pre-send mail event or built-in transport hook, so the adapter offers explicit `PendingMailer` helpers (`To`, `Use`, `Send`, `Queue`, `Render`), `InlineEmail`, `InlineMessage`, and `WrapTransport`.
 - **No Symfony Mailer events (`laravel.event.symfony_message`):** Laravel for Go uses `go.laravel.com/mail` rather than Symfony Mailer.
 
 ## Installation and configuration
@@ -174,7 +174,7 @@ See the [documentation](docs/index.md) for [Getting started](docs/getting-starte
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-mail-css-inliner` | `go.laravel.com` v0.5.0 | v0.5.0 | v0.5.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-mail-css-inliner` | `go.laravel.com` v0.7.0 | v0.7.0 | v0.7.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
