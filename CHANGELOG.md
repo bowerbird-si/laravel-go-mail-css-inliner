@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### Changed
 
 - **Breaking:** Preserve character references in comments, header cells after a caption and newlines after ignored table tags in preformatted text. The Version constant now matches the module release.
