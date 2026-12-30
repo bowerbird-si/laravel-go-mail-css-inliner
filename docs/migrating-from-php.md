@@ -110,3 +110,9 @@ Every `diverged` row in [`parity.toml`](../parity.toml) is listed below with wha
 - **CSS precedence:** As in PHP, `<style>` blocks apply first, then configured `CSSFiles` in order, then `<link rel="stylesheet">` files in document order, then `extraCSS`, and finally existing inline `style` attributes.
 - **`!important` parity:** Stylesheet `!important` beats higher-specificity normal selectors, existing inline styles beat stylesheet `!important`, and inline `!important` is preserved—matching PHP's `fedeisas/laravel-mail-css-inliner` 6.0.0 fixtures.
 - **Transport options and fakes:** `laravelmailcssinliner.To(...).Send(...)` and `.Queue(...)` preserve `mail.Message.Options`, headers, tags, attachments, inline CID images, and `email.Mailable` so `mailtest.New(client)` works with your original mailable types.
+
+## HTML parser differences
+
+The Go inliner preserves entity spelling in comments, including conditional comments. A header cell after an unclosed caption starts a row, just like a data cell. PHP libxml can leave that cell inside the caption. Write explicit caption and row end tags for identical structure.
+
+The Go parser uses HTML5 rules with scripting enabled. It keeps the text of `noscript` but can put the element in the head. It ignores misplaced table tags in `pre` and preserves the following newline. In SVG, CDATA stays text. PHP libxml may emit CDATA delimiters as text and interpret tags inside them.

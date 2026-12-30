@@ -225,7 +225,7 @@ func inspectHTML(input string, opts Options) (*htmlInspection, error) {
 		return nil, err
 	}
 
-	doc, err := html.Parse(strings.NewReader(input))
+	doc, err := html.Parse(strings.NewReader(prepareHTML(input)))
 	if err != nil {
 		return nil, &Error{
 			Kind:    ErrInline,

@@ -320,7 +320,7 @@ func (in *Inliner) InlineWithCSS(inputHTML, extraCSS string) (string, error) {
 		}
 	}
 
-	output := bw.buf.String()
+	output := restoreComments(bw.buf.String())
 
 	// Defense in depth: reparse serialized output and confirm retained elements
 	// match 1-to-1 and gained no HTML attribute other than a single style.

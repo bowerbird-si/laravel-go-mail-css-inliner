@@ -551,3 +551,25 @@ func TestCSSPrecedenceMultipleStyleRulesOverriddenByConfiguredCSS(t *testing.T) 
 		t.Fatalf("expected configured CSS to override multiple equal-specificity <style> rules, got %+v", dom.StyledElements)
 	}
 }
+
+func TestCommentAndTableTokens(t *testing.T) {
+	in, err := mailcssinliner.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	for _, tc := range []struct{ input, want string }{
+		{"<p><!-- a &amp; b &#65; &lt; -->&amp;</p>", "<!-- a &amp; b &#65; &lt; -->&amp;"},
+		{"<script>let s='<!-- &#65; -->'</script>", "let s='<!-- &#65; -->'"},
+		{"<table><caption>c<th>x</th></table>", "<th style="},
+		{"<table><tr><td>x</th>z</table>", "<td>xz</td>"},
+		{"<pre><td>\n<b>y</b></td>z", "<pre>\n\n<b>y</b>z</pre>"},
+		{"<pre>\nx</pre>", "<pre>x</pre>"},
+		{"<noscript> x</noscript>y", "<noscript> x</noscript>"},
+	} {
+		got, err := in.InlineWithCSS(tc.input, "th { color: red }")
+		if err != nil || !strings.Contains(got, tc.want) {
+			t.Errorf("%q => %q, %v, want %q", tc.input, got, err, tc.want)
+		}
+	}
+}

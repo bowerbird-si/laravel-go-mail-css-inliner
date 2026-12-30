@@ -6,6 +6,14 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Preserve character references in comments, header cells after a caption and newlines after ignored table tags in preformatted text. The Version constant now matches the module release.
+
+### Migration from 0.4
+
+Update serialized HTML snapshots. For example, `<!-- &#65; -->` used to become `<!-- A -->` and now stays `<!-- &#65; -->`. Use explicit table rows and close captions before the first row.
+
 ## [0.4.0] - 2026-12-28
 
 Requires `go.laravel.com` v0.7.0 (was v0.5.0).
